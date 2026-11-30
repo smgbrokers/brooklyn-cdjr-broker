@@ -36,7 +36,8 @@ async function readPricing(force) {
   _pricing = { at: Date.now(), val }
   return val
 }
-async function writePricing(obj) {
+async function writePricing(obj0) {
+  const obj = { ...obj0, updated_at: new Date().toISOString() }
   await supabase.storage.createBucket(META_BUCKET, { public: false })
   const { error } = await supabase.storage.from(META_BUCKET).upload(PRICING_PATH, Buffer.from(JSON.stringify(obj)), { contentType: 'application/json', upsert: true })
   if (error) throw new Error(error.message)
@@ -215,6 +216,27 @@ async function takenVins() {
   return taken
 }
 function topMake(obj) { let b = '', n = 0; for (const k in obj) if (obj[k] > n) { b = k; n = obj[k] } return b }
+// Each row gets a stable id so the admin can edit or remove one (worked out from the row's wording until one has been stored)
+function ruleHash(r) { let h = 5381; const t = [r.year, r.model, r.trim, r.price, r.row, r.manual ? 'm' : ''].join('|'); for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0; return h.toString(36) }
+function withIds(rules) { const seen = {}; return (rules || []).map(r => { const h = ruleHash(r); seen[h] = (seen[h] || 0) + 1; return { ...r, id: r.id || h + (seen[h] > 1 ? '-' + seen[h] : '') } }) }
+const newId = () => 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
+// Which row (by position) each car gets, or null
+function hitsFor(rules, cars) { const comp = rules.map(compileRule); return cars.map(c => (comp.length ? bestRule(comp, carKey(c)) : null)) }
+// A price typed in by an admin: year, model, trim, invoice or MSRP, plus or minus, amount
+function cleanRow(r) {
+  r = r || {}
+  const year = clip(r.year, 20), model = clip(r.model, 80), trim = clip(r.trim, 80)
+  if (!model) return { ok: false, reason: 'Enter the model, for example WRANGLER or 1500 BIG HORN' }
+  if (year && !/^(all|any)$/i.test(year) && !parseYears(year)) return { ok: false, reason: 'Years look like 2027 or 2026/2027 (leave it blank for every year)' }
+  const base = String(r.base || 'invoice').toLowerCase() === 'msrp' ? 'msrp' : 'invoice'
+  if (r.sign !== '+' && r.sign !== '-') return { ok: false, reason: 'Choose plus or minus' }
+  const amt = parseMoney(r.amount)
+  if (amt == null || amt < 0) return { ok: false, reason: 'Enter the amount as a dollar number, like 4500' }
+  if (amt > 100000) return { ok: false, reason: 'That amount is unreasonably large' }
+  const adjustment = round2(r.sign === '-' ? -amt : amt)
+  const price = base.toUpperCase() + (adjustment === 0 ? '' : (adjustment < 0 ? ' -' : ' +') + String(Math.abs(adjustment)))
+  return { ok: true, rule: { year, model, trim: trim || 'ALL', price, base, adjustment } }
+}
 // Which row each car gets, how many cars each row covers, and the cars no row covers
 function evaluate(rules, cars) {
   const comp = rules.map(compileRule)
@@ -224,20 +246,20 @@ function evaluate(rules, cars) {
   for (const c of cars) {
     const p = ymmParts(c.year_make_model)
     const hit = comp.length ? bestRule(comp, carKey(c)) : null
-    if (hit == null) { if (comp.length) { stats.no_rule++; const key = [[p.year, p.make, p.model].filter(Boolean).join(' '), c.trim || '(no trim)'].join(' \u00b7 '); groups.set(key, (groups.get(key) || 0) + 1) } continue }
+    if (hit == null) { if (comp.length) { stats.no_rule++; const key = [[p.year, p.make, p.model].filter(Boolean).join(' '), c.trim || '(no trim)'].join(' \u00b7 '); const g = groups.get(key) || { label: key, count: 0, year: p.year, make: p.make, model: p.model, trim: c.trim || '' }; g.count++; groups.set(key, g) } continue }
     counts[hit]++; makes[hit][p.make] = (makes[hit][p.make] || 0) + 1
-    const r = rules[hit], b = r.base === 'msrp' ? parseMoney(c.msrp) : parseMoney(c.invoice_price)
-    if (b == null) { stats.no_base++; continue }
+    const r = rules[hit], bs = r.base === 'msrp' ? parseMoney(c.msrp) : parseMoney(c.invoice_price)
+    if (bs == null) { stats.no_base++; continue }
     stats.priced++
-    if (sample.length < 6) sample.push({ stock_num: c.stock_num, car: [p.year, p.make, p.model].filter(Boolean).join(' ') + (c.trim ? ' ' + c.trim : ''), invoice: b, adjustment: r.adjustment, your_cost: round2(b + r.adjustment), rule: ruleLabel(r) })
+    if (sample.length < 6) sample.push({ stock_num: c.stock_num, car: [p.year, p.make, p.model].filter(Boolean).join(' ') + (c.trim ? ' ' + c.trim : ''), invoice: bs, adjustment: r.adjustment, your_cost: round2(bs + r.adjustment), rule: ruleLabel(r) })
   }
-  return { counts, makes, stats, sample, groups: [...groups.entries()].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)) }
+  return { counts, makes, stats, sample, groups: [...groups.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)) }
 }
-function viewOf(sheet, ev) {
-  const rules = sheet ? sheet.rules : []
+function viewOf(sheet, ev, admin) {
+  const rules = sheet ? withIds(sheet.rules) : []
   return {
-    sheet: rules.length ? { title: sheet.title || '', label: sheet.label || '', updated_at: sheet.uploaded_at || null, count: rules.length } : null,
-    rules: rules.map((r, i) => ({ year: r.year, model: r.model, trim: r.trim, price: r.price, base: r.base, adjustment: r.adjustment, make: topMake(ev.makes[i]), cars: ev.counts[i] })),
+    sheet: rules.length ? { title: sheet.title || '', label: sheet.label || '', updated_at: sheet.updated_at || sheet.uploaded_at || null, count: rules.length } : null,
+    rules: rules.map((r, i) => ({ year: r.year, model: r.model, trim: r.trim, price: r.price, base: r.base, adjustment: r.adjustment, make: topMake(ev.makes[i]), cars: ev.counts[i], ...(admin ? { id: r.id, manual: !!r.manual, edited: !!r.edited, orig_price: r.orig_price || '', by: r.by || '' } : {}) })),
     fees: (sheet && sheet.fees) || [],
     lienholders: (sheet && sheet.lienholders) || [],
     window_sticker_url: (sheet && sheet.window_sticker_url) || '',
@@ -274,7 +296,7 @@ export default async function handler(req, res) {
         let cars = (await loadCars(PRICING_CARS)).filter(c => !c.hidden)
         if (!isAdmin) { const taken = await takenVins(); cars = cars.filter(c => !taken.has(c.vin)) }
         const ev = evaluate(sheet ? sheet.rules : [], cars)
-        const out = viewOf(sheet, ev)
+        const out = viewOf(sheet, ev, isAdmin)
         if (isAdmin) out.admin = { stats: ev.stats, unpriced: ev.groups.slice(0, 100), by: (sheet && sheet.by) || null }
         return ok(res, out)
       }
@@ -284,19 +306,54 @@ export default async function handler(req, res) {
         if (action === 'pricing_save' && !c.rules.length) return err(res, 'No usable price rows were found in that file. Check that it has a YEAR / MODEL / TRIM / PRICE table.')
         const before = await readPricing(true)
         const cars = (await loadCars(PRICING_CARS)).filter(x => !x.hidden)
-        const ev = evaluate(c.rules, cars)
+        const keepManual = ((before && before.rules) || []).filter(r => r.manual)   // prices an admin added by hand stay when a new list is uploaded
+        const allRules = [...keepManual, ...c.rules]
+        const ev = evaluate(allRules, cars)
         const keptFees = !c.fees.length && !!(before && before.fees && before.fees.length), keptLien = !c.lienholders.length && !!(before && before.lienholders && before.lienholders.length)
         const label = clip(body.label, 60) || c.label || new Date().toLocaleString('en-US', { month: 'long', year: 'numeric' })
         const next = {
           title: c.title || (before && before.title) || '', label, uploaded_at: new Date().toISOString(), by: me ? me.name : null,
           show_invoice_to_brokers: before ? before.show_invoice_to_brokers !== false : true,
           window_sticker_url: c.window_sticker_url || (before && before.window_sticker_url) || '',
-          rules: c.rules, fees: keptFees ? before.fees : c.fees, lienholders: keptLien ? before.lienholders : c.lienholders
+          rules: withIds(allRules), fees: keptFees ? before.fees : c.fees, lienholders: keptLien ? before.lienholders : c.lienholders
         }
-        const out = { ...viewOf(next, ev), label, rules_ok: c.rules.length, total: c.total, skipped: c.skipped.slice(0, 20), skipped_total: c.skipped.length, stats: ev.stats, sample: ev.sample, unpriced: ev.groups.slice(0, 100), kept_fees: keptFees, kept_lienholders: keptLien, unused_rules: ev.counts.filter(n => n === 0).length }
+        const out = { ...viewOf(next, ev, true), label, rules_ok: c.rules.length, total: c.total, skipped: c.skipped.slice(0, 20), skipped_total: c.skipped.length, stats: ev.stats, sample: ev.sample, unpriced: ev.groups.slice(0, 100), kept_fees: keptFees, kept_lienholders: keptLien, unused_rules: ev.counts.filter(n => n === 0).length, kept_manual: keepManual.length }
         if (action === 'pricing_preview') return ok(res, out)
         await writePricing(next)
         return ok(res, { ...out, saved: true })
+      }
+      if (req.method === 'POST' && (action === 'pricing_row_check' || action === 'pricing_row_save' || action === 'pricing_row_delete')) {
+        const cur = (await readPricing(true)) || { rules: [] }
+        const rules = withIds(cur.rules || [])
+        const id = body.id ? String(body.id) : ''
+        let idx = -1
+        if (id) { idx = rules.findIndex(r => r.id === id); if (idx < 0) return err(res, 'That price row is no longer on the list. Reload the page and try again.', 409) }
+        if (action === 'pricing_row_delete') {
+          if (idx < 0) return err(res, 'Choose a row to remove')
+          await writePricing({ ...cur, rules: rules.filter((x, i) => i !== idx) })
+          return ok(res, { removed: true })
+        }
+        const p = cleanRow(body.row)
+        if (!p.ok) return err(res, p.reason)
+        const old = idx >= 0 ? rules[idx] : null
+        const rule = { ...p.rule, id: old ? old.id : newId(), manual: old ? !!old.manual : true, by: me ? me.name : null }
+        if (old && old.row != null) rule.row = old.row
+        if (old && !old.manual) { rule.edited = true; rule.orig_price = old.orig_price || old.price }
+        const next = idx >= 0 ? rules.map((x, i) => (i === idx ? rule : x)) : [rule, ...rules]
+        const cars = (await loadCars(PRICING_CARS)).filter(x => !x.hidden)
+        const hb = hitsFor(rules, cars), ha = hitsFor(next, cars), ci = idx >= 0 ? idx : 0
+        let covers = 0, fresh = 0, takes = 0; const groups = new Map()
+        cars.forEach((c, k) => {
+          if (ha[k] !== ci) return
+          covers++
+          if (hb[k] == null) fresh++; else if (!(idx >= 0 && hb[k] === idx)) takes++
+          const pp = ymmParts(c.year_make_model); const key = [[pp.year, pp.make, pp.model].filter(Boolean).join(' '), c.trim || '(no trim)'].join(' \u00b7 ')
+          groups.set(key, (groups.get(key) || 0) + 1)
+        })
+        const info = { covers, fresh, takes, price: rule.price, examples: [...groups.entries()].sort((x, y) => y[1] - x[1]).slice(0, 4).map(([label, count]) => ({ label, count })) }
+        if (action === 'pricing_row_check') return ok(res, info)
+        await writePricing({ ...cur, rules: next })
+        return ok(res, { ...info, saved: true, id: rule.id })
       }
       if (req.method === 'PUT' && action === 'pricing_settings') {
         const cur = (await readPricing(true)) || { rules: [] }

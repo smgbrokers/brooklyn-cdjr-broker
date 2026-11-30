@@ -1636,7 +1636,7 @@ function LienCard({l}){
   </div>;
 }
 // The price list as brokers see it: grouped by brand, price in a clear pill, how many are in stock, then fees and lienholders
-function PriceListView({view,showStock}){
+function PriceListView({view,showStock,onEdit,onAdd}){
   const[q,setQ]=useState("");
   const rules=view.rules||[];
   const ql=q.trim().toLowerCase();
@@ -1653,13 +1653,14 @@ function PriceListView({view,showStock}){
       <div style={{fontSize:14,color:"#CBD5E1",lineHeight:1.5}}>Every price is the car's invoice price plus or minus the amount shown. That total is the <b style={{color:"#fff"}}>Your Cost</b> on each car in Browse Inventory.{upd?" Updated "+upd+".":""}</div>
     </div>
     {head(["Price list",rules.length+" price row"+(rules.length===1?"":"s")])}
+     {onAdd&&<div style={{margin:"-2px 0 12px",display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"}}><button type="button" onClick={()=>onAdd(null)} style={{padding:"10px 18px",borderRadius:10,border:"none",background:"#1D4ED8",color:"#fff",fontWeight:800,fontSize:14,cursor:"pointer"}}>+ Add a price</button><span style={{fontSize:12,color:"#6B7280"}}>for a car that is not on the list. Use the Edit button on any row to change its price.</span></div>}
     {rules.length>6&&<input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search the price list (model, trim, year)…" style={{width:"100%",boxSizing:"border-box",padding:"10px 14px",borderRadius:10,border:"1.5px solid #D1D5DB",fontSize:14,marginBottom:12}}/>}
     {groups.map(g=><div key={g.make} style={{background:"#fff",borderRadius:14,boxShadow:"0 1px 6px rgba(0,0,0,0.07)",marginBottom:14,overflow:"hidden",borderLeft:"5px solid "+(BRAND_COLOR[g.make]||"#64748B")}}>
       <div style={{padding:"12px 18px",background:"#F8FAFC",display:"flex",justifyContent:"space-between",alignItems:"baseline"}}><span style={{fontWeight:800,fontSize:16}}>{g.make}</span><span style={{fontSize:12,color:"#6B7280"}}>{g.rows.length} row{g.rows.length===1?"":"s"}</span></div>
-      {g.rows.map((r,i)=>{const all=!r.trim||/^(all|any)$/i.test(r.trim);return <div key={i} style={{display:"grid",gridTemplateColumns:"auto minmax(0,1fr) auto",gap:"6px 14px",alignItems:"center",padding:"14px 18px",borderTop:"1px solid #F3F4F6"}}>
+      {g.rows.slice().sort((a,b)=>(a.manual?1:0)-(b.manual?1:0)).map((r,i)=>{const all=!r.trim||/^(all|any)$/i.test(r.trim);return <div key={i} style={{display:"grid",gridTemplateColumns:"auto minmax(0,1fr) auto",gap:"6px 14px",alignItems:"center",padding:"14px 18px",borderTop:"1px solid #F3F4F6"}}>
         <span style={{display:"inline-block",minWidth:54,textAlign:"center",background:"#EFF6FF",color:"#1D4ED8",fontWeight:700,fontSize:13,padding:"4px 8px",borderRadius:8}}>{String(r.year||"All years").replace(/\s*\/\s*/g," · ")}</span>
         <div style={{minWidth:0}}><div style={{fontWeight:700,fontSize:16,lineHeight:1.25}}>{prettyCase(r.model)}</div><div style={{fontSize:13,color:all?"#9CA3AF":"#4B5563",marginTop:2}}>{all?"All trims":prettyCase(r.trim)}</div></div>
-        <div style={{textAlign:"right"}}>{pill(r)}{showStock&&<div style={{fontSize:12,color:r.cars?"#6B7280":"#9CA3AF",marginTop:4}}>{r.cars?r.cars+" in stock":"none in stock"}</div>}</div>
+        <div style={{textAlign:"right"}}>{pill(r)}{showStock&&<div style={{fontSize:12,color:r.cars?"#6B7280":"#9CA3AF",marginTop:4}}>{r.cars?r.cars+" in stock":"none in stock"}</div>}{(r.manual||r.edited||(onEdit&&r.id))&&<div style={{marginTop:6,display:"flex",gap:6,justifyContent:"flex-end",alignItems:"center",flexWrap:"wrap"}}>{r.manual&&<span style={{fontSize:11,fontWeight:800,color:"#1D4ED8",background:"#EFF6FF",padding:"2px 8px",borderRadius:99}}>Added by you</span>}{r.edited&&<span style={{fontSize:11,fontWeight:800,color:"#92400E",background:"#FFFBEB",padding:"2px 8px",borderRadius:99}}>Edited</span>}{onEdit&&r.id&&<button type="button" onClick={()=>onEdit(r)} style={{fontSize:12,fontWeight:700,color:"#1D4ED8",background:"#fff",border:"1.5px solid #BFDBFE",borderRadius:8,padding:"4px 10px",cursor:"pointer"}}>✎ Edit</button>}</div>}{r.edited&&r.orig_price&&<div style={{fontSize:11,color:"#9CA3AF",marginTop:3}}>List said {prettyPrice(r.orig_price)}</div>}</div>
       </div>;})}
     </div>)}
     {rules.length>0&&groups.length===0&&<div style={{padding:24,textAlign:"center",color:"#9CA3AF",background:"#fff",borderRadius:12}}>Nothing on the price list matches that.</div>}
@@ -1673,6 +1674,9 @@ const PRICE_TEMPLATE="BROOKLYN CDJR PRICE LIST 12/2026,,,\nYEAR,MODEL,TRIM,PRICE
 function PricingTab({isAdmin}){
   const[data,setData]=useState(null),[loadErr,setLoadErr]=useState(""),[parsed,setParsed]=useState(null),[prev,setPrev]=useState(null),[prevErr,setPrevErr]=useState(""),[checking,setChecking]=useState(false),[saving,setSaving]=useState(false),[label,setLabel]=useState(""),[msg,setMsg]=useState(null),[paste,setPaste]=useState(false),[pasteText,setPasteText]=useState(""),[confirmClear,setConfirmClear]=useState(false),[urlText,setUrlText]=useState(""),[showGaps,setShowGaps]=useState(false);
   const flash=(text,kind)=>{setMsg({text:text,kind:kind||"ok"});setTimeout(()=>setMsg(null),6000);};
+  const[form,setForm]=useState(null);
+  const openAdd=g=>setForm({id:"",initial:g?{year:g.year||"",model:g.model||"",trim:(g.trim&&g.trim!=="(no trim)")?g.trim:"ALL",base:"invoice"}:{base:"invoice",trim:"ALL"}});
+  const openEdit=r=>setForm({id:r.id,initial:r});
   const load=useCallback(async()=>{try{const d=await apiFetch("inventory?action=pricing");setData(d);setUrlText(d.window_sticker_url||"");setLoadErr("");}catch(e){setLoadErr(e.message);}},[]);
   useEffect(()=>{load();},[load]);
   useEffect(()=>{const t=setInterval(load,60000);return()=>clearInterval(t);},[load]);
@@ -1724,7 +1728,7 @@ function PricingTab({isAdmin}){
             {prev.lienholders.length>0&&<span style={chip("#F3F4F6","#374151")}>{prev.lienholders.length} lienholders</span>}
           </div>
           {prev.kept_fees&&<div style={{fontSize:13,color:"#6B7280",marginBottom:6}}>No fees were found in this file, so the current fees stay.</div>}
-          {prev.kept_lienholders&&<div style={{fontSize:13,color:"#6B7280",marginBottom:6}}>No lienholders were found in this file, so the current lienholders stay.</div>}
+          {prev.kept_manual>0&&<div style={{fontSize:13,color:"#1D4ED8",marginBottom:6}}>Keeping the {prev.kept_manual} price row{prev.kept_manual===1?"":"s"} you added by hand. They are marked Added by you below.</div>}{prev.kept_lienholders&&<div style={{fontSize:13,color:"#6B7280",marginBottom:6}}>No lienholders were found in this file, so the current lienholders stay.</div>}
           {prev.skipped.length>0&&<ul style={{margin:"0 0 12px",paddingLeft:18,fontSize:13,color:"#B91C1C"}}>{prev.skipped.slice(0,6).map(x=><li key={x.row}>Row {x.row}: {x.reason}</li>)}</ul>}
           {prev.unpriced.length>0&&<div style={{fontSize:13,color:"#92400E",background:"#FFFBEB",border:"1px solid #FCD34D",borderRadius:10,padding:"10px 14px",marginBottom:12}}><b>Cars with no matching row</b> (brokers will see no Your Cost on these): {prev.unpriced.slice(0,6).map(g=>g.count+" × "+g.label).join("; ")}{prev.unpriced.length>6?"; and "+(prev.unpriced.length-6)+" more types":""}.</div>}
           <div style={{display:"flex",gap:10,flexWrap:"wrap",alignItems:"flex-end",margin:"4px 0 14px"}}>
@@ -1752,11 +1756,12 @@ function PricingTab({isAdmin}){
     {isAdmin&&data&&data.sheet&&gapTotal>0&&<div style={{...card,background:"#FFFBEB",border:"1px solid #FCD34D"}}>
       <div style={{fontWeight:700,fontSize:15,color:"#92400E"}}>⚠ {gapTotal} car{gapTotal===1?" is":"s are"} not on this price list</div>
       <div style={{fontSize:13,color:"#92400E",margin:"4px 0 8px"}}>Brokers see no Your Cost on these. <button type="button" onClick={()=>setShowGaps(x=>!x)} style={{border:"none",background:"none",color:"#1D4ED8",fontWeight:700,cursor:"pointer",padding:0,fontSize:13}}>{showGaps?"Hide the list":"Show the list"}</button></div>
-      {showGaps&&<div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}><thead><tr>{["Cars","Type"].map(h=><th key={h} style={th}>{h}</th>)}</tr></thead><tbody>{gaps.map(g=><tr key={g.label} style={{borderTop:"1px solid #FDE68A"}}><td style={{...td,fontWeight:800}}>{g.count}</td><td style={td}>{g.label}</td></tr>)}</tbody></table></div>}
+      {showGaps&&<div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}><thead><tr>{["Cars","Type",""].map((h,hi)=><th key={hi} style={th}>{h}</th>)}</tr></thead><tbody>{gaps.map(g=><tr key={g.label} style={{borderTop:"1px solid #FDE68A"}}><td style={{...td,fontWeight:800}}>{g.count}</td><td style={td}>{g.label}</td><td style={{...td,textAlign:"right",whiteSpace:"nowrap"}}><button type="button" onClick={()=>openAdd(g)} style={{fontSize:12,fontWeight:800,color:"#1D4ED8",background:"#fff",border:"1.5px solid #BFDBFE",borderRadius:8,padding:"5px 12px",cursor:"pointer"}}>+ Add price</button></td></tr>)}</tbody></table></div>}
     </div>}
     {!data&&!loadErr&&<div style={{padding:30,textAlign:"center",color:"#9CA3AF"}}>Loading…</div>}
     {empty&&<div style={{background:"#fff",borderRadius:14,padding:40,textAlign:"center",boxShadow:"0 1px 6px rgba(0,0,0,0.07)"}}><div style={{fontSize:40}}>💲</div><div style={{fontSize:18,fontWeight:800,marginTop:6}}>{isAdmin?"No price list yet":"The price list has not been posted yet"}</div><div style={{fontSize:14,color:"#6B7280",marginTop:6}}>{isAdmin?"Upload this month's price list above and it shows up here for brokers.":"Check back soon."}</div></div>}
-    {data&&data.sheet&&<PriceListView view={data} showStock={true}/>}
+    {data&&data.sheet&&<PriceListView view={data} showStock={true} onEdit={isAdmin?openEdit:undefined} onAdd={isAdmin?openAdd:undefined}/>}
+    {form&&<PriceRowForm initial={form.initial} id={form.id} onClose={()=>setForm(null)} onDone={m=>{setForm(null);flash(m);load();}}/>}
   </div>;
 }
 
@@ -1787,6 +1792,76 @@ function StickerLookup(){
     <input value={vin} onChange={e=>setVin(e.target.value.replace(/[^A-Za-z0-9]/g,"").toUpperCase().slice(0,17))} placeholder="17-character VIN" style={{width:"100%",boxSizing:"border-box",padding:"10px 14px",borderRadius:10,border:"1.5px solid #D1D5DB",fontSize:15,fontFamily:"monospace",letterSpacing:"0.04em"}}/>
     <div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:10}}>{makes.map(m=>ok?<a key={m[1]} href={STICKER_BASE[m[1]]+vin} target="_blank" rel="noopener noreferrer" style={btn(true)}>{m[0]}</a>:<span key={m[1]} title="Enter a 17-character VIN first" style={btn(false)}>{m[0]}</span>)}</div>
   </div>;
+}
+
+// ---------- admin: add or edit one price row ----------
+function prettyPrice(t){
+  const m=String(t||"").match(/^\s*(INVOICE|MSRP)\s*([+-])?\s*([0-9.,]+)?/i);
+  if(!m)return String(t||"");
+  const b=m[1].toUpperCase()==="MSRP"?"MSRP":"Invoice";
+  const n=parseFloat(String(m[3]||"").replace(/,/g,""));
+  if(!m[2]||isNaN(n)||n===0)return b;
+  return b+" "+(m[2]==="-"?"\u2212":"+")+" $"+n.toLocaleString("en-US");
+}
+function PriceRowForm({initial,id,onClose,onDone}){
+  const st=initial||{};
+  const[f,setF]=useState({year:st.year||"",model:st.model||"",trim:st.trim||"ALL",base:st.base||"invoice",sign:Number(st.adjustment)>0?"+":"-",amount:(st.adjustment!==undefined&&st.adjustment!==null&&st.adjustment!=="")?String(Math.abs(Number(st.adjustment))):""});
+  const[chk,setChk]=useState(null);
+  const[err,setErr]=useState("");
+  const[busy,setBusy]=useState(false);
+  const[sure,setSure]=useState(false);
+  const set=(k,v)=>setF(p=>({...p,[k]:v}));
+  const amtN=parseFloat(String(f.amount).replace(/[$,\s]/g,""));
+  // how many cars this price would cover, checked as you type
+  useEffect(()=>{
+    if(!f.model.trim()||String(f.amount).trim()===""){setChk(null);setErr("");return;}
+    let dead=false;
+    const t=setTimeout(async()=>{
+      try{const r=await apiFetch("inventory?action=pricing_row_check",{method:"POST",body:{id:id,row:f}});if(!dead){setChk(r);setErr("");}}
+      catch(e){if(!dead){setChk(null);setErr(e.message);}}
+    },350);
+    return()=>{dead=true;clearTimeout(t);};
+  },[f.year,f.model,f.trim,f.base,f.sign,f.amount,id]);
+  async function save(){setBusy(true);setErr("");try{await apiFetch("inventory?action=pricing_row_save",{method:"POST",body:{id:id,row:f}});onDone(id?"Price updated.":"Price added.");}catch(e){setErr(e.message);setBusy(false);}}
+  async function del(){setBusy(true);setErr("");try{await apiFetch("inventory?action=pricing_row_delete",{method:"POST",body:{id:id}});onDone("Price row removed.");}catch(e){setErr(e.message);setBusy(false);}}
+  const lab={display:"block",fontSize:12,fontWeight:700,color:"#374151",marginBottom:4};
+  const inp={width:"100%",boxSizing:"border-box",padding:"10px 12px",borderRadius:8,border:"1.5px solid #D1D5DB",fontSize:16};
+  const hint={fontSize:12,color:"#6B7280",marginTop:4};
+  const seg=on=>({flex:1,minWidth:90,padding:"11px 8px",borderRadius:8,border:"1.5px solid "+(on?"#1D4ED8":"#D1D5DB"),background:on?"#EFF6FF":"#fff",color:on?"#1D4ED8":"#6B7280",fontWeight:800,fontSize:15,cursor:"pointer"});
+  const baseWord=f.base==="msrp"?"MSRP":"invoice";
+  const sum=isNaN(amtN)?"":(amtN===0?"Your Cost = "+baseWord:"Your Cost = "+baseWord+(f.sign==="-"?" minus $":" plus $")+amtN.toLocaleString("en-US"));
+  const canSave=!busy&&!!f.model.trim()&&!isNaN(amtN);
+  const note=id?(st.manual?"You added this row by hand. It stays when you upload a new price list.":"This row came from your price list. Your change stays until you upload next month\u2019s list."):"Prices you add stay when you upload a new price list. If the new list covers the same car, the list wins.";
+  return <Modal title={id?"Edit price":"Add a price"} onClose={onClose}>
+    <div style={{fontSize:13,color:"#6B7280",marginBottom:14}}>{note}{id&&st.edited&&st.orig_price?" The list said "+prettyPrice(st.orig_price)+".":""}</div>
+    <div style={{display:"grid",gridTemplateColumns:"minmax(0,1fr) minmax(0,2fr)",gap:12}}>
+      <div><label style={lab}>Year</label><input style={inp} value={f.year} onChange={e=>set("year",e.target.value)} placeholder="2027"/><div style={hint}>Blank = every year</div></div>
+      <div><label style={lab}>Model</label><input style={inp} value={f.model} onChange={e=>set("model",e.target.value)} placeholder="WRANGLER"/><div style={hint}>Same wording as your sheet, like 1500 BIG HORN</div></div>
+    </div>
+    <div style={{marginTop:12}}><label style={lab}>Trim</label><input style={inp} value={f.trim} onChange={e=>set("trim",e.target.value)} placeholder="ALL"/><div style={hint}>ALL = every trim. For several, put a dash between them: Willys - Sport S - Sahara</div></div>
+    <div style={{marginTop:16}}><label style={lab}>Price</label>
+      <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"stretch"}}>
+        <select value={f.base} onChange={e=>set("base",e.target.value)} style={{...inp,width:"auto",minWidth:110,fontWeight:700}}><option value="invoice">Invoice</option><option value="msrp">MSRP</option></select>
+        <button type="button" onClick={()=>set("sign","-")} style={seg(f.sign==="-")}>\u2212 Minus</button>
+        <button type="button" onClick={()=>set("sign","+")} style={seg(f.sign==="+")}>+ Plus</button>
+        <div style={{position:"relative",flex:"1 1 130px"}}><span style={{position:"absolute",left:12,top:10,fontSize:16,color:"#6B7280"}}>$</span><input style={{...inp,paddingLeft:26}} inputMode="decimal" value={f.amount} onChange={e=>set("amount",e.target.value)} placeholder="4500"/></div>
+      </div>
+      {sum&&<div style={{fontSize:14,fontWeight:700,color:"#111827",marginTop:8}}>{sum}</div>}
+    </div>
+    {chk&&<div style={{marginTop:14,padding:"10px 14px",borderRadius:10,background:chk.covers?"#F0FDF4":"#FFFBEB",border:"1px solid "+(chk.covers?"#BBF7D0":"#FDE68A"),fontSize:13,color:chk.covers?"#166534":"#92400E"}}>
+      {chk.covers?<><b>Covers {chk.covers} car{chk.covers===1?"":"s"}</b>{chk.fresh>0?" \u00b7 "+chk.fresh+" had no price yet":""}{chk.takes>0?" \u00b7 "+chk.takes+" already priced by another row would change":""}
+        {chk.examples&&chk.examples.length>0&&<div style={{marginTop:4,color:"#4B5563"}}>{chk.examples.map(x=>x.count+" \u00d7 "+x.label).join("  |  ")}</div>}</>
+      :<>This does not match any car in your inventory right now. Check the model and trim wording.</>}
+    </div>}
+    {err&&<div style={{marginTop:12,padding:"10px 14px",borderRadius:10,background:"#FEF2F2",border:"1px solid #FECACA",fontSize:13,color:"#991B1B"}}>{err}</div>}
+    <div style={{display:"flex",gap:10,flexWrap:"wrap",marginTop:18,alignItems:"center"}}>
+      <button type="button" disabled={!canSave} onClick={save} style={{padding:"12px 24px",borderRadius:10,border:"none",background:canSave?"#1D4ED8":"#9CA3AF",color:"#fff",fontWeight:800,fontSize:15,cursor:canSave?"pointer":"not-allowed"}}>{busy?"Saving\u2026":(id?"Save changes":"Add price")}</button>
+      <button type="button" onClick={onClose} style={{padding:"12px 20px",borderRadius:10,border:"1.5px solid #D1D5DB",background:"#fff",color:"#374151",fontWeight:700,fontSize:15,cursor:"pointer"}}>Cancel</button>
+      {id&&!sure&&<button type="button" onClick={()=>setSure(true)} style={{marginLeft:"auto",padding:"10px 14px",borderRadius:10,border:"none",background:"none",color:"#B91C1C",fontWeight:700,fontSize:14,cursor:"pointer"}}>Remove this row</button>}
+    </div>
+    {id&&sure&&<div style={{marginTop:14,padding:"12px 14px",borderRadius:10,background:"#FEF2F2",border:"1px solid #FECACA",fontSize:14,color:"#7F1D1D"}}>Remove this row? Cars it prices will lose their Your Cost.
+      <div style={{display:"flex",gap:10,marginTop:10}}><button type="button" disabled={busy} onClick={del} style={{padding:"9px 18px",borderRadius:8,border:"none",background:"#B91C1C",color:"#fff",fontWeight:800,cursor:"pointer"}}>Yes, remove it</button><button type="button" onClick={()=>setSure(false)} style={{padding:"9px 18px",borderRadius:8,border:"1.5px solid #D1D5DB",background:"#fff",color:"#374151",fontWeight:700,cursor:"pointer"}}>Keep it</button></div></div>}
+  </Modal>;
 }
 
 function InstallApp(){
