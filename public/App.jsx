@@ -1281,13 +1281,14 @@ function ThemeToggle({style}){
 }
 
 function LoginPage({onLogin,initialMode}){
-  const[mode,setMode]=useState(initialMode||"broker"),[pu,setPU]=useState(""),[pp,setPP]=useState(""),[u,setU]=useState(""),[p,setP]=useState(""),[bl,setBL]=useState(""),[bp,setBP]=useState(""),[err2,setErr]=useState(""),[loading,setL]=useState(false),[forgot,setForgot]=useState(false),[signup,setSignup]=useState(false);
+  const[au,setAU]=useState(""),[ap,setAP]=useState("");const[mode,setMode]=useState(initialMode||"broker"),[pu,setPU]=useState(""),[pp,setPP]=useState(""),[u,setU]=useState(""),[p,setP]=useState(""),[bl,setBL]=useState(""),[bp,setBP]=useState(""),[err2,setErr]=useState(""),[loading,setL]=useState(false),[forgot,setForgot]=useState(false),[signup,setSignup]=useState(false);
   async function adminLogin(e){e.preventDefault();setErr("");setL(true);try{const d=await apiFetch("auth?action=admin_login",{method:"POST",body:{username:u,password:p}});localStorage.setItem("auth_token",d.token);localStorage.setItem("auth_role",d.role);localStorage.setItem("auth_name",d.name);localStorage.setItem("auth_email",d.email||"");localStorage.setItem("auth_admin_id",String(d.admin_id||""));localStorage.setItem("auth_admin_role",d.admin_role||"admin");onLogin({role:"admin",name:d.name,email:d.email,id:d.admin_id,adminRole:d.admin_role||"admin"});}catch(e){setErr(e.message);}finally{setL(false);}}
   async function brokerLogin(e){e.preventDefault();setErr("");setL(true);try{const d=await apiFetch("auth?action=broker_login",{method:"POST",body:{login:bl,password:bp}});localStorage.setItem("auth_token",d.token);localStorage.setItem("auth_role",d.role);localStorage.setItem("auth_broker",JSON.stringify(d));onLogin({role:"broker",broker:d});}catch(e){setErr(e.message);}finally{setL(false);}}
-  async function porterLogin(e){e.preventDefault();setErr("");setL(true);try{const d=await apiFetch("porter?action=login",{method:"POST",body:{username:pu,password:pp}});localStorage.setItem("auth_token",d.token);localStorage.setItem("auth_role","porter");localStorage.setItem("auth_porter",JSON.stringify(d));onLogin({role:"porter",porter:d});}catch(e){setErr(e.message);}finally{setL(false);}}
+  async function accountingLogin(e){e.preventDefault();setErr("");setL(true);try{const d=await apiFetch("auth?action=accounting_login",{method:"POST",body:{username:au,password:ap}});localStorage.setItem("auth_token",d.token);localStorage.setItem("auth_role","accounting");localStorage.setItem("auth_accounting",JSON.stringify(d));onLogin({role:"accounting",acct:d});}catch(e){setErr(e.message);}finally{setL(false);}}
+   async function porterLogin(e){e.preventDefault();setErr("");setL(true);try{const d=await apiFetch("porter?action=login",{method:"POST",body:{username:pu,password:pp}});localStorage.setItem("auth_token",d.token);localStorage.setItem("auth_role","porter");localStorage.setItem("auth_porter",JSON.stringify(d));onLogin({role:"porter",porter:d});}catch(e){setErr(e.message);}finally{setL(false);}}
   if(forgot)return <ForgotPage onBack={()=>setForgot(false)}/>;
    if(signup)return <SignupPage onBack={()=>setSignup(false)}/>;
-  return <div className="navy-root" style={{minHeight:"100vh",position:"relative",background:"linear-gradient(135deg,#0F172A 0%,#1E3A5F 100%)",display:"flex",alignItems:"center",justifyContent:"center"}}><div className="navy-keep" style={{position:"absolute",top:18,right:22,display:"flex",gap:8,alignItems:"center"}}><InstallApp/><ThemeToggle/>{[["admin","Admin Login"],["porter","Porter Login"]].map(([m,l])=><button key={m} type="button" onClick={()=>{setMode(mode===m?"broker":m);setErr("");}} style={{padding:"7px 14px",borderRadius:8,border:"1.5px solid rgba(147,197,253,0.5)",background:mode===m?"#fff":"transparent",color:mode===m?"#1D4ED8":"#93C5FD",fontWeight:700,fontSize:12,cursor:"pointer"}}>{l}</button>)}</div><div style={{width:440,maxWidth:"92vw"}}><div className="navy-keep" style={{textAlign:"center",marginBottom:36}}><BrooklynLogo variant="stack"/><p style={{color:"#93C5FD",margin:"4px 0 0",fontSize:14}}>Broker Deal Portal</p></div><div style={{background:"#fff",borderRadius:16,overflow:"hidden",boxShadow:"0 24px 60px rgba(0,0,0,0.4)"}}><div style={{padding:"18px 28px 0",display:"flex",justifyContent:"space-between",alignItems:"center"}}><div style={{fontSize:13,fontWeight:700,textTransform:"uppercase",letterSpacing:"0.05em",color:"#1D4ED8"}}>{mode==="admin"?"Admin Login":mode==="porter"?"Porter Login":"Broker Login"}</div>{mode!=="broker"&&<button type="button" onClick={()=>{setMode("broker");setErr("");}} style={{background:"none",border:"none",cursor:"pointer",color:"#6B7280",fontSize:13,textDecoration:"underline"}}>Broker login</button>}</div><div style={{padding:28}}>{mode==="admin"?<form onSubmit={adminLogin} autoComplete="off"><Inp label="Username or Email" value={u} onChange={setU} required placeholder="admin"/><Inp label="Password" value={p} onChange={setP} type="password" required placeholder="••••••••"/>{err2&&<p style={{color:"#EF4444",fontSize:13,margin:"0 0 12px"}}>{err2}</p>}<Btn style={{width:"100%"}} loading={loading}>Sign In as Admin</Btn><button type="button" onClick={()=>setForgot(true)} style={{width:"100%",marginTop:12,background:"none",border:"none",cursor:"pointer",color:"#6B7280",fontSize:13,textDecoration:"underline"}}>Forgot password?</button></form>:mode==="porter"?<form onSubmit={porterLogin} autoComplete="off"><Inp label="Username" value={pu} onChange={setPU} required placeholder="your porter username"/><Inp label="Password" value={pp} onChange={setPP} type="password" required placeholder={"\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022"}/>{err2&&<p style={{color:"#EF4444",fontSize:13,margin:"0 0 12px"}}>{err2}</p>}<Btn style={{width:"100%"}} loading={loading}>Sign In as Porter</Btn><button type="button" onClick={()=>setForgot(true)} style={{width:"100%",marginTop:12,background:"none",border:"none",cursor:"pointer",color:"#6B7280",fontSize:13}}>Forgot password?</button></form>:<form onSubmit={brokerLogin} autoComplete="off"><Inp label="Username, email or Broker ID" value={bl} onChange={setBL} required placeholder="e.g. B001, your username or your email"/><Inp label="Password" value={bp} onChange={setBP} type="password" required placeholder="••••••••"/><p style={{fontSize:13,color:"#6B7280",margin:"-8px 0 16px"}}>Don't have an account? <button type="button" onClick={()=>setSignup(true)} style={{background:"none",border:"none",padding:0,cursor:"pointer",color:"#1D4ED8",fontWeight:800,fontSize:13,textDecoration:"underline"}}>Get Signed Up!</button></p>{err2&&<p style={{color:"#EF4444",fontSize:13,margin:"0 0 12px"}}>{err2}</p>}<Btn style={{width:"100%"}} loading={loading}>Sign In</Btn><button type="button" onClick={()=>setForgot(true)} style={{width:"100%",marginTop:12,background:"none",border:"none",cursor:"pointer",color:"#6B7280",fontSize:13,textDecoration:"underline"}}>Forgot password?</button></form>}</div></div>{mode==="broker"&&<div className="navy-keep" style={{textAlign:"center",marginTop:22}}><button type="button" onClick={()=>setSignup(true)} style={{background:"rgba(255,255,255,0.08)",border:"1.5px solid rgba(147,197,253,0.6)",color:"#fff",borderRadius:12,padding:"13px 28px",fontWeight:800,fontSize:16,cursor:"pointer"}}>Get Signed Up! →</button><div style={{color:"#93C5FD",fontSize:13,marginTop:8}}>New broker? Tell us about your company and we'll set you up.</div></div>}</div></div>;
+  return <div className="navy-root" style={{minHeight:"100vh",position:"relative",background:"linear-gradient(135deg,#0F172A 0%,#1E3A5F 100%)",display:"flex",alignItems:"center",justifyContent:"center"}}><div className="navy-keep" style={{position:"absolute",top:18,right:22,display:"flex",gap:8,alignItems:"center"}}><InstallApp/><ThemeToggle/>{[["admin","Admin Login"],["accounting","Accounting Login"],["porter","Porter Login"]].map(([m,l])=><button key={m} type="button" onClick={()=>{setMode(mode===m?"broker":m);setErr("");}} style={{padding:"7px 14px",borderRadius:8,border:"1.5px solid rgba(147,197,253,0.5)",background:mode===m?"#fff":"transparent",color:mode===m?"#1D4ED8":"#93C5FD",fontWeight:700,fontSize:12,cursor:"pointer"}}>{l}</button>)}</div><div style={{width:440,maxWidth:"92vw"}}><div className="navy-keep" style={{textAlign:"center",marginBottom:36}}><BrooklynLogo variant="stack"/><p style={{color:"#93C5FD",margin:"4px 0 0",fontSize:14}}>Broker Deal Portal</p></div><div style={{background:"#fff",borderRadius:16,overflow:"hidden",boxShadow:"0 24px 60px rgba(0,0,0,0.4)"}}><div style={{padding:"18px 28px 0",display:"flex",justifyContent:"space-between",alignItems:"center"}}><div style={{fontSize:13,fontWeight:700,textTransform:"uppercase",letterSpacing:"0.05em",color:"#1D4ED8"}}>{mode==="admin"?"Admin Login":mode==="accounting"?"Accounting Login":mode==="porter"?"Porter Login":"Broker Login"}</div>{mode!=="broker"&&<button type="button" onClick={()=>{setMode("broker");setErr("");}} style={{background:"none",border:"none",cursor:"pointer",color:"#6B7280",fontSize:13,textDecoration:"underline"}}>Broker login</button>}</div><div style={{padding:28}}>{mode==="admin"?<form onSubmit={adminLogin} autoComplete="off"><Inp label="Username or Email" value={u} onChange={setU} required placeholder="admin"/><Inp label="Password" value={p} onChange={setP} type="password" required placeholder="••••••••"/>{err2&&<p style={{color:"#EF4444",fontSize:13,margin:"0 0 12px"}}>{err2}</p>}<Btn style={{width:"100%"}} loading={loading}>Sign In as Admin</Btn><button type="button" onClick={()=>setForgot(true)} style={{width:"100%",marginTop:12,background:"none",border:"none",cursor:"pointer",color:"#6B7280",fontSize:13,textDecoration:"underline"}}>Forgot password?</button></form>:mode==="accounting"?<form onSubmit={accountingLogin} autoComplete="off"><Inp label="Username or email" value={au} onChange={setAU} required placeholder="your accounting username"/><Inp label="Password" value={ap} onChange={setAP} type="password" required placeholder="••••••••"/>{err2&&<p style={{color:"#EF4444",fontSize:13,margin:"0 0 12px"}}>{err2}</p>}<Btn style={{width:"100%"}} loading={loading}>Sign In to Accounting</Btn><p style={{width:"100%",margin:"12px 0 0",textAlign:"center",color:"#6B7280",fontSize:13}}>Forgot your password? Ask an admin to reset it.</p></form>:mode==="porter"?<form onSubmit={porterLogin} autoComplete="off"><Inp label="Username" value={pu} onChange={setPU} required placeholder="your porter username"/><Inp label="Password" value={pp} onChange={setPP} type="password" required placeholder={"\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022"}/>{err2&&<p style={{color:"#EF4444",fontSize:13,margin:"0 0 12px"}}>{err2}</p>}<Btn style={{width:"100%"}} loading={loading}>Sign In as Porter</Btn><button type="button" onClick={()=>setForgot(true)} style={{width:"100%",marginTop:12,background:"none",border:"none",cursor:"pointer",color:"#6B7280",fontSize:13}}>Forgot password?</button></form>:<form onSubmit={brokerLogin} autoComplete="off"><Inp label="Username, email or Broker ID" value={bl} onChange={setBL} required placeholder="e.g. B001, your username or your email"/><Inp label="Password" value={bp} onChange={setBP} type="password" required placeholder="••••••••"/><p style={{fontSize:13,color:"#6B7280",margin:"-8px 0 16px"}}>Don't have an account? <button type="button" onClick={()=>setSignup(true)} style={{background:"none",border:"none",padding:0,cursor:"pointer",color:"#1D4ED8",fontWeight:800,fontSize:13,textDecoration:"underline"}}>Get Signed Up!</button></p>{err2&&<p style={{color:"#EF4444",fontSize:13,margin:"0 0 12px"}}>{err2}</p>}<Btn style={{width:"100%"}} loading={loading}>Sign In</Btn><button type="button" onClick={()=>setForgot(true)} style={{width:"100%",marginTop:12,background:"none",border:"none",cursor:"pointer",color:"#6B7280",fontSize:13,textDecoration:"underline"}}>Forgot password?</button></form>}</div></div>{mode==="broker"&&<div className="navy-keep" style={{textAlign:"center",marginTop:22}}><button type="button" onClick={()=>setSignup(true)} style={{background:"rgba(255,255,255,0.08)",border:"1.5px solid rgba(147,197,253,0.6)",color:"#fff",borderRadius:12,padding:"13px 28px",fontWeight:800,fontSize:16,cursor:"pointer"}}>Get Signed Up! →</button><div style={{color:"#93C5FD",fontSize:13,marginTop:8}}>New broker? Tell us about your company and we'll set you up.</div></div>}</div></div>;
 }
 
 function BrokerPortal({broker,onLogout,initialDeals}){
@@ -1471,9 +1472,10 @@ function AdminPortal({user,onLogout}){
       <div style={{display:"flex",alignItems:"center",gap:16,padding:"16px 0"}}><BrooklynMark height={42}/><div><div style={{marginBottom:3}}><BrooklynWordmark height={15}/></div><div style={{color:"#93C5FD",fontSize:12,letterSpacing:"0.05em"}}>ADMIN PORTAL</div></div></div>
       <div style={{display:"flex",alignItems:"center",gap:12}}><NotificationsBell onOpenSignup={openSignup} onOpenDeal={(d,t)=>{setSelTab(({new_request:"status",credit_app:"credit",assigned:"assignment",reassigned:"assignment",docs_uploaded:"docs",docs_complete:"docs",note:"notes",porter_note:"car"})[t]||null);setSelDeal(d);}}/><button onClick={()=>setTab("settings")} style={{background:"none",border:"none",cursor:"pointer",textAlign:"right"}}><div style={{color:"#fff",fontSize:13,fontWeight:600}}>{user.name}{user.adminRole==="fleet_manager"&&<span style={{marginLeft:6,fontSize:10,background:"#FEF3C7",color:"#92400E",padding:"1px 6px",borderRadius:8}}>FLEET MANAGER</span>}</div><div style={{color:"#93C5FD",fontSize:11}}>{user.email}</div></button><InstallApp/><ThemeToggle/><Btn variant="outline" size="sm" onClick={onLogout} style={{borderColor:"#334155",color:"#94A3B8"}}>Sign Out</Btn></div>
     </div>
-    <div className="app-tabs" style={{background:"#fff",borderBottom:"1px solid #E5E7EB",padding:"0 28px",display:"flex",gap:4,overflowX:"auto"}}>{TAB("dashboard","📊 Dashboard")}{TAB("pipeline","🔄 Pipeline")}{TAB("inventory","🚘 Inventory")}{user.adminRole!=="fleet_manager"&&TAB("pricing","💲 Pricing")}{TAB("getready","🧰 Get Ready")}{TAB("brokers","👥 Brokers")}{TAB("settings","⚙️ Settings")}</div>
+    <div className="app-tabs" style={{background:"#fff",borderBottom:"1px solid #E5E7EB",padding:"0 28px",display:"flex",gap:4,overflowX:"auto"}}>{TAB("dashboard","📊 Dashboard")}{TAB("pipeline","🔄 Pipeline")}{TAB("inventory","🚘 Inventory")}{user.adminRole!=="fleet_manager"&&TAB("pricing","💲 Pricing")}{user.adminRole!=="fleet_manager"&&TAB("accounting","💵 Accounting")}{TAB("getready","🧰 Get Ready")}{TAB("brokers","👥 Brokers")}{TAB("settings","⚙️ Settings")}</div>
     <div className="app-main" style={{maxWidth:tab==="getready"?"none":1200,margin:"0 auto",padding:"28px 20px"}}>
-      {tab==="dashboard"&&<>
+      {tab==="accounting"&&user.adminRole!=="fleet_manager"&&<AccountingPanel who="admin"/>}
+       {tab==="dashboard"&&<>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:12,marginBottom:20}}><h2 style={{margin:0,fontSize:22,fontWeight:800}}>Overview</h2>{viewToggle}</div>
         <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(200px,1fr))",gap:16,marginBottom:28}}><Card label="Total Requests" value={stats.total} accent="#3B82F6" sub="All time"/><Card label="Applications" value={stats.apps} accent="#F59E0B" sub={`${stats.appRate}% of requests`}/><Card label="Approved" value={stats.approved} accent="#8B5CF6" sub="Approved or further"/><Card label="Completed" value={stats.sold} accent="#10B981" sub={`${stats.closeRate}% close rate`}/></div>
         <div style={{background:"#fff",borderRadius:14,padding:24,marginBottom:24,boxShadow:"0 1px 6px rgba(0,0,0,0.07)"}}><h3 style={{margin:"0 0 16px",fontSize:16,fontWeight:700}}>Pipeline by Status</h3><div style={{display:"flex",gap:10,flexWrap:"wrap"}}>{ADMIN_STATUSES.map(s=>{const count=deals.filter(d=>d.status===s).length;const cfg=SC[s]||{color:"#6B7280",bg:"#F9FAFB"};return <div key={s} onClick={()=>{setSF(s);setTab("pipeline");}} style={{flex:"1 1 120px",background:s==="Approved"?"#DC2626":cfg.bg,borderRadius:10,padding:"14px 16px",border:`2px solid ${cfg.color}30`,minWidth:100,cursor:"pointer",transition:"all 0.15s"}} onMouseEnter={e=>e.currentTarget.style.borderColor=cfg.color} onMouseLeave={e=>e.currentTarget.style.borderColor=`${cfg.color}30`}><div style={{fontSize:24,fontWeight:800,color:s==="Approved"?"#fff":cfg.color}}>{count}</div><div style={{fontSize:12,fontWeight:600,color:s==="Approved"?"#fff":"#374151",marginTop:2}}>{sLabel(s)}</div></div>;})}</div></div>
@@ -2039,6 +2041,205 @@ function AiSettingsCard(){
   </div>;
 }
 
+// ---------- Accounting: outstanding checks, check cut / Zelle sent, chargebacks, accounting users ----------
+const acctMoney=n=>{const v=Number(n)||0;return (v<0?'-':'')+'$'+Math.abs(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});};
+const acctDay=s=>{if(!s)return '';const p=String(s).slice(0,10).split('-');if(p.length!==3)return String(s);const d=new Date(+p[0],+p[1]-1,+p[2]);return isNaN(d)?String(s):d.toLocaleDateString('en-US',{month:'short',day:'numeric'});};
+const acctStamp=s=>{const d=new Date(s);return isNaN(d)?'':d.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})+' '+d.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'});};
+const acctBox={background:'#fff',borderRadius:12,boxShadow:'0 1px 6px rgba(0,0,0,0.07)'};
+const acctPill=on=>({padding:'8px 16px',borderRadius:20,border:'1.5px solid '+(on?'#1D4ED8':'#D1D5DB'),background:on?'#1D4ED8':'#fff',color:on?'#fff':'#374151',fontWeight:700,fontSize:13,cursor:'pointer'});
+const acctInput={width:'100%',padding:'10px 12px',borderRadius:8,fontSize:16,border:'1.5px solid #D1D5DB',boxSizing:'border-box',fontFamily:'inherit',color:'#111827',background:'#fff'};
+const acctLabel={display:'block',fontSize:12,fontWeight:700,color:'#374151',margin:'12px 0 4px'};
+const acctPassword=()=>{const chars='abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';return Array.from(crypto.getRandomValues(new Uint32Array(12)),x=>chars[x%chars.length]).join('');};
+// What a payment comes to: oldest chargeback first, never more than the amount being paid (the server does the same sum)
+function acctNet(open,amounts,deduct){let gross=0;for(const a of amounts)gross+=Math.round(a*100);let left=gross;const applied=[];if(deduct)for(const c of open){const take=Math.min(Math.round(c.remaining*100),left);if(take>0){applied.push({description:c.description,amount:take/100});left-=take;}}return{gross:gross/100,applied,chargeback:(gross-left)/100,net:left/100};}
+
+function AcctConfirm({title,text,confirmText,danger,onConfirm,onClose}){
+  const[busy,setBusy]=useState(false),[msg,setMsg]=useState('');
+  async function go(){setBusy(true);setMsg('');try{await onConfirm();onClose();}catch(e){setMsg(e.message);setBusy(false);}}
+  return <Modal title={title} onClose={onClose}>
+    <div style={{fontSize:14,color:'#374151',marginBottom:16,lineHeight:1.5}}>{text}</div>
+    {msg&&<div style={{color:'#B91C1C',fontSize:13,marginBottom:12}}>{msg}</div>}
+    <div style={{display:'flex',gap:10,justifyContent:'flex-end',flexWrap:'wrap'}}><Btn variant='outline' onClick={onClose}>Cancel</Btn><Btn variant={danger?'primary':'success'} loading={busy} onClick={go} style={danger?{background:'#B91C1C'}:undefined}>{confirmText}</Btn></div>
+  </Modal>;
+}
+
+function AcctPayModal({g,deals,method,onClose,onDone}){
+  const[m,setM]=useState(method),[ref,setRef]=useState(''),[deduct,setDeduct]=useState(true),[busy,setBusy]=useState(false),[msg,setMsg]=useState('');
+  const calc=acctNet(g.open_chargebacks||[],deals.map(d=>d.amount),deduct&&(g.open_chargebacks||[]).length>0);
+  async function go(){setBusy(true);setMsg('');try{const r=await apiFetch('admins?action=acct_pay',{method:'POST',body:{broker_id:g.broker_id,deals:deals.map(d=>d.deal_number),method:m,reference:ref,deduct:deduct}});onDone(r);}catch(e){setMsg(e.message);setBusy(false);}}
+  const row={display:'flex',justifyContent:'space-between',gap:12,fontSize:14,padding:'3px 0'};
+  return <Modal title={m==='check'?'Mark check cut':'Mark Zelle sent'} onClose={onClose}>
+    <div role='radiogroup' aria-label='Payment method' style={{display:'flex',gap:8,marginBottom:14,flexWrap:'wrap'}}>{[['check','Check cut'],['zelle','Zelle sent']].map(([k,l])=><button key={k} type='button' role='radio' aria-checked={m===k} onClick={()=>setM(k)} style={{...acctPill(m===k),flex:'1 1 120px'}}>{l}</button>)}</div>
+    <div style={{fontWeight:800,fontSize:16}}>{g.broker_name}</div>
+    {m==='zelle'&&(g.email||g.phone)&&<div style={{fontSize:12,color:'#6B7280',marginBottom:6}}>Send Zelle to: {[g.email,g.phone].filter(Boolean).join('  or  ')}</div>}
+    <div style={{margin:'10px 0',border:'1px solid #E5E7EB',borderRadius:10,padding:'8px 12px',maxHeight:180,overflowY:'auto'}}>{deals.map(d=><div key={d.deal_number} style={row}><span>#{d.deal_number} <span style={{color:'#6B7280'}}>{d.customer_name}</span></span><b>{acctMoney(d.amount)}</b></div>)}</div>
+    {(g.open_chargebacks||[]).length>0&&<label style={{display:'flex',alignItems:'center',gap:8,fontSize:14,margin:'10px 0',cursor:'pointer'}}><input type='checkbox' checked={deduct} onChange={e=>setDeduct(e.target.checked)} style={{width:18,height:18}}/>Deduct open chargebacks ({acctMoney(g.chargebacks)})</label>}
+    <div style={{background:'#F8FAFC',borderRadius:10,padding:'10px 14px',marginBottom:8}}>
+      <div style={row}><span>Checks total</span><b>{acctMoney(calc.gross)}</b></div>
+      {calc.applied.map((a,i)=><div key={i} style={{...row,color:'#B91C1C'}}><span>Chargeback: {a.description}</span><b>-{acctMoney(a.amount)}</b></div>)}
+      <div style={{...row,fontSize:18,fontWeight:800,borderTop:'1px solid #E5E7EB',marginTop:6,paddingTop:8}}><span>{m==='check'?'Check amount':'Zelle amount'}</span><span>{acctMoney(calc.net)}</span></div>
+    </div>
+    {calc.net===0&&<div style={{fontSize:13,color:'#92400E',marginBottom:6}}>The chargebacks cover the whole amount, so nothing needs to be sent. The deals will be marked paid.</div>}
+    <label style={acctLabel}>{m==='check'?'Check number (optional)':'Zelle confirmation or note (optional)'}</label>
+    <input value={ref} onChange={e=>setRef(e.target.value)} maxLength={60} placeholder={m==='check'?'e.g. 1042':'e.g. confirmation number'} style={acctInput}/>
+    {msg&&<div style={{color:'#B91C1C',fontSize:13,marginTop:10}}>{msg}</div>}
+    <div style={{display:'flex',gap:10,justifyContent:'flex-end',marginTop:16,flexWrap:'wrap'}}><Btn variant='outline' onClick={onClose}>Cancel</Btn><Btn variant='success' loading={busy} onClick={go}>{m==='check'?'Confirm check cut':'Confirm Zelle sent'}</Btn></div>
+  </Modal>;
+}
+
+function AcctChargebackModal({brokers,presets,brokerId,onClose,onSaved}){
+  const[b,setB]=useState(brokerId?String(brokerId):''),[amt,setAmt]=useState(''),[desc,setDesc]=useState(''),[deal,setDeal]=useState(''),[busy,setBusy]=useState(false),[msg,setMsg]=useState('');
+  async function go(){setBusy(true);setMsg('');try{const r=await apiFetch('admins?action=acct_chargeback_add',{method:'POST',body:{broker_id:b,amount:amt,description:desc,deal_number:deal}});onSaved(r);}catch(e){setMsg(e.message);setBusy(false);}}
+  return <Modal title='Add chargeback' onClose={onClose}>
+    <div style={{fontSize:13,color:'#6B7280',marginBottom:4}}>A chargeback is taken off what this broker is owed, the next time a check is cut or a Zelle is sent.</div>
+    <label style={acctLabel}>Broker</label>
+    <select value={b} onChange={e=>setB(e.target.value)} style={acctInput}><option value=''>Choose a broker...</option>{brokers.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select>
+    <label style={acctLabel}>Amount</label>
+    <input value={amt} onChange={e=>setAmt(e.target.value)} inputMode='decimal' placeholder='$0.00' style={acctInput}/>
+    <label style={acctLabel}>Description</label>
+    <div style={{display:'flex',gap:6,flexWrap:'wrap',marginBottom:8}}>{presets.map(p=><button key={p} type='button' onClick={()=>setDesc(p)} style={{...acctPill(desc===p),padding:'5px 12px',fontSize:12}}>{p}</button>)}</div>
+    <input value={desc} onChange={e=>setDesc(e.target.value)} maxLength={120} placeholder='Pick one above, or type your own' style={acctInput}/>
+    <label style={acctLabel}>Deal # (optional)</label>
+    <input value={deal} onChange={e=>setDeal(e.target.value)} maxLength={30} placeholder='e.g. D0123' style={acctInput}/>
+    {msg&&<div style={{color:'#B91C1C',fontSize:13,marginTop:10}}>{msg}</div>}
+    <div style={{display:'flex',gap:10,justifyContent:'flex-end',marginTop:16,flexWrap:'wrap'}}><Btn variant='outline' onClick={onClose}>Cancel</Btn><Btn loading={busy} onClick={go}>Add chargeback</Btn></div>
+  </Modal>;
+}
+
+function AcctUsers({}){
+  const[list,setList]=useState(null),[err,setErr]=useState(''),[name,setName]=useState(''),[email,setEmail]=useState(''),[uname,setUname]=useState(''),[pw,setPw]=useState(''),[show,setShow]=useState(false),[busy,setBusy]=useState(false),[made,setMade]=useState(null),[reset,setReset]=useState(null),[rpw,setRpw]=useState(''),[sure,setSure]=useState(null),[note,setNote]=useState('');
+  const load=useCallback(async()=>{try{const r=await apiFetch('admins?action=acct_users');setList(r.items);setErr('');}catch(e){setErr(e.message);}},[]);
+  useEffect(()=>{load();},[load]);
+  async function add(e){e.preventDefault();setBusy(true);setErr('');setMade(null);try{const u=await apiFetch('admins?action=acct_user_add',{method:'POST',body:{name,email,username:uname,password:pw}});setMade({name:u.name,username:u.username,password:pw});setName('');setEmail('');setUname('');setPw('');setShow(false);await load();}catch(ex){setErr(ex.message);}finally{setBusy(false);}}
+  async function upd(id,patch,doneText){setErr('');setNote('');try{await apiFetch('admins?action=acct_user_update',{method:'POST',body:{id,...patch}});setNote(doneText);await load();}catch(ex){setErr(ex.message);}}
+  const th={fontSize:12,color:'#6B7280'};
+  return <div>
+    <div style={{...acctBox,padding:20,marginBottom:20}}>
+      <h3 style={{margin:'0 0 4px',fontSize:16,fontWeight:800}}>Add an accounting user</h3>
+      <div style={{fontSize:13,color:'#6B7280',marginBottom:8}}>They sign in from the login page with <b>Accounting Login</b> and see only this Accounting section.</div>
+      <form onSubmit={add} autoComplete='off'>
+        <div style={{display:'flex',gap:12,flexWrap:'wrap'}}>
+          <div style={{flex:'1 1 200px'}}><label style={acctLabel}>Name</label><input value={name} onChange={e=>setName(e.target.value)} required maxLength={60} style={acctInput}/></div>
+          <div style={{flex:'1 1 220px'}}><label style={acctLabel}>Email</label><input value={email} onChange={e=>setEmail(e.target.value)} required type='email' maxLength={120} style={acctInput}/></div>
+          <div style={{flex:'1 1 200px'}}><label style={acctLabel}>Username (optional)</label><input value={uname} onChange={e=>setUname(e.target.value)} maxLength={40} placeholder='defaults to the email' style={acctInput}/></div>
+        </div>
+        <label style={acctLabel}>Password (at least 8 characters)</label>
+        <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><input value={pw} onChange={e=>setPw(e.target.value)} required type={show?'text':'password'} autoComplete='new-password' style={{...acctInput,flex:'1 1 220px',width:'auto',fontFamily:'monospace'}}/><Btn variant='outline' onClick={()=>setShow(v=>!v)}>{show?'Hide':'Show'}</Btn><Btn variant='outline' onClick={()=>{setPw(acctPassword());setShow(true);}}>Generate</Btn></div>
+        <div style={{marginTop:14}}><Btn loading={busy}>Add user</Btn></div>
+      </form>
+      {made&&<div style={{marginTop:14,background:'#ECFDF5',border:'1px solid #A7F3D0',borderRadius:10,padding:'12px 14px',fontSize:14,color:'#065F46'}}><b>{made.name} was added.</b> Give them these sign-in details now (the password is not shown again):<div style={{fontFamily:'monospace',marginTop:6}}>Username: {made.username}<br/>Password: {made.password}</div></div>}
+    </div>
+    {err&&<div style={{color:'#B91C1C',fontSize:14,margin:'0 0 12px'}}>{err}</div>}
+    {note&&<div style={{color:'#047857',fontSize:14,margin:'0 0 12px'}}>{note}</div>}
+    <div style={{...acctBox,overflow:'hidden'}}>
+      {list===null?<div style={{padding:20,color:'#6B7280'}}>Loading...</div>:list.length===0?<div style={{padding:20,color:'#6B7280'}}>No accounting users yet.</div>:list.map((u,i)=><div key={u.id} style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:'8px 14px',padding:'12px 18px',borderTop:i?'1px solid #F3F4F6':'none',opacity:u.active?1:0.6}}>
+        <div style={{flex:'1 1 220px',minWidth:0}}><div style={{fontWeight:700}}>{u.name}{!u.active&&<span style={{marginLeft:8,fontSize:11,background:'#FEE2E2',color:'#991B1B',padding:'1px 8px',borderRadius:10}}>INACTIVE</span>}</div><div style={th}>{u.username}{u.email!==u.username?'  \u00B7  '+u.email:''}</div><div style={th}>{u.last_login?'Last sign-in '+acctStamp(u.last_login):'Never signed in'}</div></div>
+        <div style={{display:'flex',gap:6,flexWrap:'wrap'}}><Btn size='sm' variant='outline' onClick={()=>{setReset(u);setRpw('');}}>Reset password</Btn><Btn size='sm' variant='outline' onClick={()=>upd(u.id,{active:!u.active},u.active?u.name+' was deactivated and signed out.':u.name+' can sign in again.')}>{u.active?'Deactivate':'Activate'}</Btn><Btn size='sm' variant='outline' onClick={()=>setSure(u)} style={{color:'#B91C1C'}}>Remove</Btn></div>
+      </div>)}
+    </div>
+    {reset&&<Modal title={'Reset password for '+reset.name} onClose={()=>setReset(null)}>
+      <div style={{fontSize:13,color:'#6B7280'}}>They will be signed out everywhere and need the new password.</div>
+      <label style={acctLabel}>New password (at least 8 characters)</label>
+      <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><input value={rpw} onChange={e=>setRpw(e.target.value)} style={{...acctInput,flex:'1 1 220px',width:'auto',fontFamily:'monospace'}}/><Btn variant='outline' onClick={()=>setRpw(acctPassword())}>Generate</Btn></div>
+      <div style={{display:'flex',gap:10,justifyContent:'flex-end',marginTop:16}}><Btn variant='outline' onClick={()=>setReset(null)}>Cancel</Btn><Btn disabled={rpw.length<8} onClick={async()=>{const u=reset;setReset(null);await upd(u.id,{password:rpw},'New password set for '+u.name+': '+rpw+'  (shown once)');}}>Set password</Btn></div>
+    </Modal>}
+    {sure&&<AcctConfirm title={'Remove '+sure.name+'?'} text='This deletes their login. Payments and chargebacks they entered stay in the records.' confirmText='Remove' danger onClose={()=>setSure(null)} onConfirm={async()=>{await apiFetch('admins?action=acct_user_remove',{method:'POST',body:{id:sure.id}});setNote(sure.name+' was removed.');await load();}}/>}
+  </div>;
+}
+
+function AccountingPanel({who}){
+  const isAdmin=who==='admin';
+  const[sub,setSub]=useState('outstanding'),[sum,setSum]=useState(null),[err,setErr]=useState(''),[sel,setSel]=useState({}),[q,setQ]=useState(''),[payFor,setPayFor]=useState(null),[cbOpen,setCbOpen]=useState(null),[toast,setToast]=useState(''),[cbs,setCbs]=useState(null),[hist,setHist]=useState(null),[onlyOpen,setOnlyOpen]=useState(true),[confirm,setConfirm]=useState(null);
+  const flash=useRef(null);
+  function say(t){setToast(t);clearTimeout(flash.current);flash.current=setTimeout(()=>setToast(''),6000);}
+  const loadSum=useCallback(async()=>{try{setSum(await apiFetch('admins?action=acct_summary'));setErr('');}catch(e){setErr(e.message);}},[]);
+  const loadCbs=useCallback(async()=>{try{const r=await apiFetch('admins?action=acct_chargebacks');setCbs(r.items);}catch(e){setErr(e.message);}},[]);
+  const loadHist=useCallback(async()=>{try{const r=await apiFetch('admins?action=acct_payments');setHist(r.items);}catch(e){setErr(e.message);}},[]);
+  useEffect(()=>{loadSum();const t=setInterval(loadSum,60000);return()=>clearInterval(t);},[loadSum]);
+  useEffect(()=>{if(sub==='chargebacks')loadCbs();if(sub==='history')loadHist();},[sub,loadCbs,loadHist]);
+  function refresh(){loadSum();if(cbs)loadCbs();if(hist)loadHist();}
+  if(!sum)return <div style={{...acctBox,padding:24,color:err?'#B91C1C':'#6B7280'}}>{err||'Loading accounting...'}{err&&<div style={{marginTop:10}}><Btn variant='outline' onClick={loadSum}>Try again</Btn></div>}</div>;
+  const t=sum.totals;
+  const ql=q.trim().toLowerCase();
+  const groups=sum.groups.map(g=>{if(!ql)return g;const hit=[g.broker_name].join(' ').toLowerCase().indexOf(ql)>=0;return hit?g:{...g,deals:g.deals.filter(d=>[d.deal_number,d.customer_name,d.vehicle_desc,d.stock_num].join(' ').toLowerCase().indexOf(ql)>=0)};}).filter(g=>!ql||g.broker_name.toLowerCase().indexOf(ql)>=0||g.deals.length>0);
+  const picked=g=>g.deals.filter(d=>sel[g.broker_id]&&sel[g.broker_id][d.deal_number]);
+  function toggle(b,dn){setSel(s=>{const cur={...(s[b]||{})};if(cur[dn])delete cur[dn];else cur[dn]=true;return{...s,[b]:cur};});}
+  function toggleAll(g){const all=g.deals.length>0&&picked(g).length===g.deals.length;setSel(s=>({...s,[g.broker_id]:all?{}:Object.fromEntries(g.deals.map(d=>[d.deal_number,true]))}));}
+  function paid(r){setPayFor(null);setSel(s=>({...s,[r.broker_id]:{}}));say('\u2713 '+(r.method==='check'?'Check cut':'Zelle sent')+' for '+r.broker_name+': '+acctMoney(r.net)+(r.chargeback_total>0?' (after '+acctMoney(r.chargeback_total)+' of chargebacks)':'')+'.');refresh();}
+  const stat={fontSize:13};
+  return <div>
+    <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',gap:12,marginBottom:16}}><div><h2 style={{margin:0,fontSize:22,fontWeight:800}}>Accounting</h2><div style={{fontSize:13,color:'#6B7280'}}>Checks owed to brokers, payments sent, and chargebacks.</div></div><Btn variant='outline' size='sm' onClick={refresh}>Refresh</Btn></div>
+    <div role='tablist' style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:18}}>{[['outstanding','Outstanding checks'],['chargebacks','Chargebacks'],['history','Payment history']].concat(isAdmin?[['users','Accounting users']]:[]).map(([k,l])=><button key={k} type='button' role='tab' aria-selected={sub===k} onClick={()=>setSub(k)} style={acctPill(sub===k)}>{l}</button>)}</div>
+    {toast&&<div style={{background:'#ECFDF5',border:'1px solid #A7F3D0',color:'#065F46',borderRadius:10,padding:'10px 14px',fontSize:14,fontWeight:600,marginBottom:14}}>{toast}</div>}
+    {err&&<div style={{color:'#B91C1C',fontSize:14,marginBottom:12}}>{err}</div>}
+
+    {sub==='outstanding'&&<div>
+      <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(210px,1fr))',gap:16,marginBottom:20}}>
+        <Card label='Outstanding checks' value={acctMoney(t.gross)} accent='#F59E0B' sub={t.count+' check'+(t.count===1?'':'s')+' waiting'}/>
+        <Card label='Chargebacks to deduct' value={acctMoney(t.chargebacks)} accent='#EF4444' sub='Open chargebacks'/>
+        <Card label='Net to pay' value={acctMoney(t.net_to_pay)} accent='#3B82F6' sub={t.owed_to_us>0?'Brokers owe us '+acctMoney(t.owed_to_us):'After chargebacks'}/>
+        <Card label='Paid this month' value={acctMoney(t.paid_month)} accent='#10B981' sub={t.paid_month_count+' check'+(t.paid_month_count===1?'':'s')}/>
+      </div>
+      <div style={{display:'flex',gap:10,flexWrap:'wrap',marginBottom:16}}><input value={q} onChange={e=>setQ(e.target.value)} placeholder='Search broker, deal #, customer or vehicle' aria-label='Search' style={{...acctInput,flex:'1 1 260px',width:'auto'}}/><Btn onClick={()=>setCbOpen({})}>+ Add chargeback</Btn></div>
+      {groups.length===0&&<div style={{...acctBox,padding:28,textAlign:'center',color:'#6B7280'}}>{ql?'Nothing matches that search.':'No checks are waiting. Nice and clear.'}</div>}
+      {groups.map(g=>{const ps=picked(g);return <div key={g.broker_id} style={{...acctBox,marginBottom:16,overflow:'hidden'}}>
+        <div style={{padding:'14px 18px',display:'flex',flexWrap:'wrap',gap:'8px 18px',justifyContent:'space-between',alignItems:'center'}}>
+          <div style={{minWidth:0}}><div style={{fontWeight:800,fontSize:16}}>{g.broker_name}</div><div style={{fontSize:12,color:'#6B7280'}}>{[g.email,g.phone].filter(Boolean).join('  \u00B7  ')}</div></div>
+          <div style={{display:'flex',gap:'4px 18px',flexWrap:'wrap'}}><span style={stat}>Owed <b>{acctMoney(g.gross)}</b></span>{g.chargebacks>0&&<span style={{...stat,color:'#B91C1C'}}>Chargebacks <b>-{acctMoney(g.chargebacks)}</b></span>}<span style={stat}>Net <b style={{color:g.net<0?'#B91C1C':'#047857'}}>{acctMoney(g.net)}</b></span></div>
+        </div>
+        {g.open_chargebacks.length>0&&<div style={{padding:'8px 18px',background:'#FEF2F2',fontSize:12,color:'#991B1B'}}><b>Open chargebacks:</b> {g.open_chargebacks.map(c=>c.description+' ('+acctMoney(c.remaining)+')').join('  \u00B7  ')}</div>}
+        {g.deals.length===0?<div style={{padding:'14px 18px',fontSize:13,color:'#6B7280',borderTop:'1px solid #F3F4F6'}}>No checks waiting.{g.net<0?' This broker owes '+acctMoney(-g.net)+' in chargebacks, which will come off their next check.':''}</div>:g.deals.map(d=><div key={d.deal_number} style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:'8px 14px',padding:'10px 18px',borderTop:'1px solid #F3F4F6'}}>
+          <input type='checkbox' checked={!!(sel[g.broker_id]&&sel[g.broker_id][d.deal_number])} onChange={()=>toggle(g.broker_id,d.deal_number)} aria-label={'Select deal '+d.deal_number} style={{width:18,height:18}}/>
+          <div style={{flex:'1 1 200px',minWidth:0}}><div style={{fontWeight:700,fontSize:14}}>#{d.deal_number} <span style={{fontWeight:500,color:'#6B7280'}}>{d.customer_name}</span></div><div style={{fontSize:12,color:'#6B7280'}}>{d.vehicle_desc}{d.stock_num?'  \u00B7  Stock '+d.stock_num:''}</div></div>
+          <div style={{fontSize:12,color:'#6B7280'}}>Sold {acctDay(d.sold_date)}{d.days!==null&&<span style={{marginLeft:6,fontSize:11,fontWeight:700,padding:'1px 8px',borderRadius:10,background:d.days>=14?'#FEE2E2':d.days>=7?'#FEF3C7':'#F3F4F6',color:d.days>=14?'#991B1B':d.days>=7?'#92400E':'#4B5563'}}>{d.days} day{d.days===1?'':'s'}</span>}</div>
+          <div style={{fontWeight:800,fontSize:15,minWidth:90,textAlign:'right'}}>{acctMoney(d.amount)}</div>
+          <div style={{display:'flex',gap:6}}><Btn size='sm' variant='outline' onClick={()=>setPayFor({g,deals:[d],method:'check'})}>Check cut</Btn><Btn size='sm' variant='outline' onClick={()=>setPayFor({g,deals:[d],method:'zelle'})}>Zelle sent</Btn></div>
+        </div>)}
+        {g.deals.length>0&&<div style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:'8px 12px',padding:'12px 18px',borderTop:'1px solid #F3F4F6',background:'#F8FAFC'}}>
+          <label style={{display:'flex',alignItems:'center',gap:8,fontSize:13,cursor:'pointer'}}><input type='checkbox' checked={ps.length===g.deals.length} onChange={()=>toggleAll(g)} style={{width:18,height:18}}/>Select all</label>
+          <Btn size='sm' variant='success' disabled={ps.length===0} onClick={()=>setPayFor({g,deals:ps,method:'check'})}>Check cut ({ps.length})</Btn><Btn size='sm' variant='success' disabled={ps.length===0} onClick={()=>setPayFor({g,deals:ps,method:'zelle'})}>Zelle sent ({ps.length})</Btn>
+          <Btn size='sm' variant='outline' onClick={()=>setCbOpen({broker_id:g.broker_id})}>+ Chargeback</Btn>
+        </div>}
+      </div>;})}
+    </div>}
+
+    {sub==='chargebacks'&&<div>
+      <div style={{display:'flex',gap:10,flexWrap:'wrap',alignItems:'center',marginBottom:14}}><Btn onClick={()=>setCbOpen({})}>+ Add chargeback</Btn><label style={{display:'flex',alignItems:'center',gap:8,fontSize:13,cursor:'pointer'}}><input type='checkbox' checked={onlyOpen} onChange={e=>setOnlyOpen(e.target.checked)} style={{width:18,height:18}}/>Show only chargebacks still to deduct</label></div>
+      <div style={{...acctBox,overflow:'hidden'}}>{cbs===null?<div style={{padding:20,color:'#6B7280'}}>Loading...</div>:(()=>{const rows=cbs.filter(c=>!onlyOpen||c.status==='open'||c.status==='partial');return rows.length===0?<div style={{padding:20,color:'#6B7280'}}>{onlyOpen?'No chargebacks are waiting to be deducted.':'No chargebacks yet.'}</div>:rows.map((c,i)=><div key={c.id} style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:'8px 14px',padding:'12px 18px',borderTop:i?'1px solid #F3F4F6':'none',opacity:c.voided?0.55:1}}>
+        <div style={{flex:'1 1 240px',minWidth:0}}><div style={{fontWeight:700}}>{c.broker_name} <span style={{fontWeight:500,color:'#6B7280'}}>{'\u00B7'} {c.description}</span></div><div style={{fontSize:12,color:'#6B7280'}}>{acctStamp(c.created_at)} by {c.created_by}{c.deal_number?'  \u00B7  Deal #'+c.deal_number:''}{c.voided?'  \u00B7  Voided by '+c.voided_by:''}</div></div>
+        <span style={{fontSize:11,fontWeight:700,padding:'2px 10px',borderRadius:10,background:c.status==='open'?'#FEE2E2':c.status==='partial'?'#FEF3C7':c.status==='applied'?'#D1FAE5':'#E5E7EB',color:c.status==='open'?'#991B1B':c.status==='partial'?'#92400E':c.status==='applied'?'#065F46':'#4B5563'}}>{c.status==='open'?'To deduct':c.status==='partial'?'Partly deducted':c.status==='applied'?'Deducted':'Voided'}</span>
+        <div style={{textAlign:'right',minWidth:110}}><div style={{fontWeight:800}}>{acctMoney(c.amount)}</div>{c.status==='partial'&&<div style={{fontSize:11,color:'#92400E'}}>{acctMoney(c.remaining)} left</div>}</div>
+        {c.can_void&&<Btn size='sm' variant='outline' style={{color:'#B91C1C'}} onClick={()=>setConfirm({title:'Void this chargeback?',text:'The '+acctMoney(c.amount)+' chargeback ('+c.description+') for '+c.broker_name+' will no longer be deducted.',confirmText:'Void chargeback',danger:true,run:async()=>{await apiFetch('admins?action=acct_chargeback_void',{method:'POST',body:{id:c.id}});say('Chargeback voided.');refresh();}})}>Void</Btn>}
+      </div>);})()}</div>
+    </div>}
+
+    {sub==='history'&&<div style={{...acctBox,overflow:'hidden'}}>{hist===null?<div style={{padding:20,color:'#6B7280'}}>Loading...</div>:hist.length===0?<div style={{padding:20,color:'#6B7280'}}>No payments have been recorded here yet.</div>:hist.map((p,i)=><div key={p.id} style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:'8px 14px',padding:'12px 18px',borderTop:i?'1px solid #F3F4F6':'none',opacity:p.voided?0.55:1}}>
+      <div style={{flex:'1 1 260px',minWidth:0}}><div style={{fontWeight:700}}>{p.broker_name} <span style={{marginLeft:6,fontSize:11,fontWeight:700,padding:'2px 10px',borderRadius:10,background:p.method==='check'?'#DBEAFE':'#EDE9FE',color:p.method==='check'?'#1E40AF':'#5B21B6'}}>{p.method==='check'?'Check cut':'Zelle sent'}</span>{p.voided&&<span style={{marginLeft:6,fontSize:11,fontWeight:700,padding:'2px 10px',borderRadius:10,background:'#E5E7EB',color:'#4B5563'}}>UNDONE</span>}</div>
+        <div style={{fontSize:12,color:'#6B7280'}}>{acctStamp(p.at)} by {p.by}{p.reference?'  \u00B7  '+p.reference:''}</div>
+        <div style={{fontSize:12,color:'#6B7280'}}>Deals: {p.deals.map(d=>'#'+d.deal_number).join(', ')}{p.chargebacks_applied.length>0?'  \u00B7  Chargebacks: '+p.chargebacks_applied.map(a=>a.description+' (-'+acctMoney(a.amount)+')').join(', '):''}{p.voided?'  \u00B7  Undone by '+p.voided_by:''}</div></div>
+      <div style={{textAlign:'right',minWidth:120}}><div style={{fontWeight:800,fontSize:15}}>{acctMoney(p.net)}</div>{p.chargeback_total>0&&<div style={{fontSize:11,color:'#6B7280'}}>{acctMoney(p.gross)} less {acctMoney(p.chargeback_total)}</div>}</div>
+      {p.can_undo&&<Btn size='sm' variant='outline' style={{color:'#B91C1C'}} onClick={()=>setConfirm({title:'Undo this payment?',text:'The deals ('+p.deals.map(d=>'#'+d.deal_number).join(', ')+') go back to outstanding, and any chargebacks that were deducted become open again.',confirmText:'Undo payment',danger:true,run:async()=>{await apiFetch('admins?action=acct_payment_undo',{method:'POST',body:{id:p.id}});say('Payment undone. The deals are outstanding again.');refresh();}})}>Undo</Btn>}
+    </div>)}</div>}
+
+    {sub==='users'&&isAdmin&&<AcctUsers/>}
+
+    {payFor&&<AcctPayModal g={payFor.g} deals={payFor.deals} method={payFor.method} onClose={()=>setPayFor(null)} onDone={paid}/>}
+    {cbOpen&&<AcctChargebackModal brokers={sum.brokers} presets={sum.presets} brokerId={cbOpen.broker_id} onClose={()=>setCbOpen(null)} onSaved={r=>{setCbOpen(null);say('\u2713 Chargeback added for '+r.broker_name+': '+acctMoney(r.amount)+' ('+r.description+').');refresh();}}/>}
+    {confirm&&<AcctConfirm title={confirm.title} text={confirm.text} confirmText={confirm.confirmText} danger={confirm.danger} onClose={()=>setConfirm(null)} onConfirm={confirm.run}/>}
+  </div>;
+}
+
+// The page accounting staff see: only the Accounting section
+function AccountingPortal({acct,onLogout}){
+  return <div style={{minHeight:'100vh',background:'#F1F5F9',fontFamily:'system-ui,-apple-system,sans-serif'}}>
+    <div className='navy-keep' style={{background:'linear-gradient(135deg,#0F172A 0%,#1E3A5F 100%)',padding:'14px 24px',display:'flex',justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',gap:10}}>
+      <div style={{display:'flex',alignItems:'center',gap:12}}><BrooklynMark height={38}/><div><div style={{marginBottom:3}}><BrooklynWordmark height={14}/></div><div style={{color:'#93C5FD',fontSize:12,letterSpacing:'0.05em'}}>ACCOUNTING</div></div></div>
+      <div style={{display:'flex',alignItems:'center',gap:12}}><div style={{color:'#fff',fontSize:14,fontWeight:600}}>{acct&&acct.name}</div><InstallApp/><ThemeToggle/><Btn variant='outline' size='sm' onClick={onLogout} style={{borderColor:'#334155',color:'#94A3B8'}}>Sign Out</Btn></div>
+    </div>
+    <div className='app-main' style={{maxWidth:1200,margin:'0 auto',padding:'24px 20px'}}><AccountingPanel who='accounting'/></div>
+  </div>;
+}
+
 function InstallApp(){
   const[ev,setEv]=useState(null),[ios,setIos]=useState(false),[tip,setTip]=useState(false),[done,setDone]=useState(false);
   useEffect(()=>{
@@ -2065,12 +2266,13 @@ function InstallApp(){
 
 export default function App(){
   const[auth,setAuth]=useState(null),[rt,setRT]=useState(null);
-  useEffect(()=>{const params=new URLSearchParams(window.location.search);const token=params.get("reset_token");if(token){setRT(token);return;}const st=localStorage.getItem("auth_token"),role=localStorage.getItem("auth_role");if(!st||!role)return;if(role==="admin"){setAuth({role:"admin",name:localStorage.getItem("auth_name")||"Admin",email:localStorage.getItem("auth_email")||"",id:localStorage.getItem("auth_admin_id")||null,adminRole:localStorage.getItem("auth_admin_role")||"admin"});}else if(role==="porter"){try{setAuth({role:"porter",porter:JSON.parse(localStorage.getItem("auth_porter"))});}catch{localStorage.clear();}}else{try{setAuth({role:"broker",broker:JSON.parse(localStorage.getItem("auth_broker"))});}catch{localStorage.clear();}}},[]);
+  useEffect(()=>{const params=new URLSearchParams(window.location.search);const token=params.get("reset_token");if(token){setRT(token);return;}const st=localStorage.getItem("auth_token"),role=localStorage.getItem("auth_role");if(!st||!role)return;if(role==="admin"){setAuth({role:"admin",name:localStorage.getItem("auth_name")||"Admin",email:localStorage.getItem("auth_email")||"",id:localStorage.getItem("auth_admin_id")||null,adminRole:localStorage.getItem("auth_admin_role")||"admin"});}else if(role==="accounting"){try{setAuth({role:"accounting",acct:JSON.parse(localStorage.getItem("auth_accounting"))});}catch{localStorage.clear();}}else if(role==="porter"){try{setAuth({role:"porter",porter:JSON.parse(localStorage.getItem("auth_porter"))});}catch{localStorage.clear();}}else{try{setAuth({role:"broker",broker:JSON.parse(localStorage.getItem("auth_broker"))});}catch{localStorage.clear();}}},[]);
   function login(d){setAuth(d);}
   function logout(){const t=localStorage.getItem("auth_token"),r=localStorage.getItem("auth_role");if(t)apiFetch(r==="porter"?"porter?action=logout":"auth?action=logout",{method:"POST"}).catch(()=>{});localStorage.clear();setAuth(null);}
   if(rt)return <ResetPage token={rt} onDone={()=>{setRT(null);window.history.replaceState({},"","/");}}/>;
   if(!auth)return <LoginPage onLogin={login}/>;
-  if(auth.role==="porter")return <PorterPortal porter={auth.porter} onLogout={logout}/>;
+  if(auth.role==="accounting")return <AccountingPortal acct={auth.acct} onLogout={logout}/>;
+   if(auth.role==="porter")return <PorterPortal porter={auth.porter} onLogout={logout}/>;
   if(auth.role==="broker")return <><BrokerPortal broker={auth.broker} onLogout={logout}/><ChatWidget/><LivePulse/></>;
   return <><AdminPortal user={auth} onLogout={logout}/><ChatWidget/><LivePulse/></>;
 }

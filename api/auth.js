@@ -2,6 +2,7 @@ import supabase from './_db.js'
 import { cors, ok, err, generateToken, checkPassword, hashPassword, sendEmail } from './_helpers.js'
 import { escLike } from './_team.js'
 import { readSignups, writeSignups, newSignupId, ipHash, trimRequests, notifyAdminsOfSignup } from './_signup.js'
+import { accountingLogin, revokeAccountingSession } from './_accounting.js'
 
 const SESSION_HOURS = 12
 
@@ -78,6 +79,8 @@ export default async function handler(req, res) {
   }
 
   // Admin login
+  if (req.method === 'POST' && action === 'accounting_login') return accountingLogin(req, res)
+
   if (req.method === 'POST' && action === 'admin_login') {
     const { username, password } = body
     if (!username || !password) return err(res, 'Username and password required')
@@ -188,6 +191,7 @@ export default async function handler(req, res) {
     const h = req.headers.authorization || ''
     const token = h.startsWith('Bearer ') ? h.slice(7).trim() : null
     if (token) await supabase.from('sessions').delete().eq('token', token)
+    if (token) await revokeAccountingSession(token)
     return ok(res, { ok: true })
   }
 

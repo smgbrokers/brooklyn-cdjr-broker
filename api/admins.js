@@ -1,9 +1,13 @@
 import supabase from './_db.js'
 import { cors, ok, err, requireAdmin, checkPassword, hashPassword } from './_helpers.js'
+import { handleAccounting } from './_accounting.js'
 
 export default async function handler(req, res) {
   cors(res)
   if (req.method === 'OPTIONS') return res.status(204).end()
+
+  const acctAction = req.query && req.query.action ? String(req.query.action) : ''
+  if (acctAction.indexOf('acct_') === 0) return handleAccounting(req, res, acctAction)
 
   const body = req.body || {}
 
