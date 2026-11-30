@@ -115,52 +115,74 @@ function CreditAppForm({onSubmit,onCancel,loading}){
     </div>;
   }
   function makeHandler(setter){return (f,v)=>{if(f==="__addr"){setter(p=>({...p,...v}));}else{setter(p=>({...p,[f]:v}));}};}
-  const[parsing,setParsing]=useState(false);
-  const[parseMsg,setParseMsg]=useState("");
+  const[typeChosen,setTypeChosen]=useState(false);const[docMode,setDocMode]=useState("same");const[slots,setSlots]=useState({});const setSlot=(k,patch)=>setSlots(s=>({...s,[k]:{...(s[k]||{}),...patch}}));const refA=useRef(null),refB=useRef(null);
+  
   const parseRef=useRef(null);
-  async function handleParseUpload(e){
+  async function readSlot(e,slot){
     const file=e.target.files[0];if(!file)return;
-    setParsing(true);setParseMsg("Reading the file...");
+    const ref=slot==="applicant"?refA:slot==="coapplicant"?refB:parseRef;
+    const who=slot==="applicant"?"the Applicant":"the Co-Applicant";
+    setSlot(slot,{busy:true,ok:false,msg:"Reading the file..."});
     try{
       const up=await readUploadFile(file);
-      setParseMsg("Reading the application with AI. This takes a few seconds...");
-      const result=await apiFetch("parse",{method:"POST",body:{fileData:up.data,fileType:up.type}});
+      setSlot(slot,{msg:"Reading the application with AI. This takes a few seconds..."});
+      const body={fileData:up.data,fileType:up.type};
+      if(slot!=="both")body.role=slot;
+      else if(typeChosen||appType==="individual_cosigner")body.app_type=appType;
+      const result=await apiFetch("parse",{method:"POST",body});
       const p=result.parsed||{};
       const keep=o=>Object.fromEntries(Object.entries(o||{}).filter(([,v])=>v!==""&&v!=null));
       if(p.app_type)setAppType(p.app_type);
       if(p.primary&&p.app_type!=="business_cosigner")setPrimary(prev=>({...prev,...keep(p.primary)}));
       if(p.cosigner)setCosigner(prev=>({...prev,...keep(p.cosigner)}));
       if(p.business)setBiz(prev=>({...prev,...keep(p.business)}));
-      if(p.notes)setNotes(p.notes);
+      if(p.notes)setNotes(prev=>(slot!=="both"&&prev&&prev.indexOf(p.notes)<0)?prev+String.fromCharCode(10)+p.notes:p.notes);
       const n=result.filled||0;
       const check=(result.uncertain||[]).map(parseLabel),missed=(result.dropped||[]).map(parseLabel);
-      let text="✓ Filled in "+n+" field"+(n===1?"":"s")+" from the document. Please review everything before you submit.";
+      let text="\u2713 Filled in "+n+" field"+(n===1?"":"s")+(slot==="both"?" from the document.":" for "+who+".")+" Please review everything before you submit.";
       if(check.length)text+=" Double-check: "+check.join(", ")+".";
       if(missed.length)text+=" Could not read: "+missed.join(", ")+".";
-      setParseMsg(text);
-    }catch(ex){setParseMsg("Could not read the document: "+ex.message);}
-    finally{setParsing(false);if(parseRef.current)parseRef.current.value="";}
+      setSlot(slot,{busy:false,ok:true,msg:text,file:file.name});
+    }catch(ex){setSlot(slot,{busy:false,ok:false,msg:"Could not read the document: "+ex.message});}
+    finally{if(ref.current)ref.current.value="";}
+  }
+  const slotUi=(slot,title,sub,id,ref)=>{
+    const st=slots[slot]||{};const busy=!!st.busy;
+    return <div key={slot} style={{flex:"1 1 240px",minWidth:0,background:"#fff",border:"1.5px solid #BAE6FD",borderRadius:10,padding:"12px 14px"}}>
+      <div style={{fontWeight:800,color:"#0369A1",fontSize:13}}>{title}</div>
+      <div style={{fontSize:12,color:"#0284C7",margin:"2px 0 10px"}}>{sub}</div>
+      <input ref={ref} type="file" accept=".pdf,image/*" onChange={e=>readSlot(e,slot)} style={{display:"none"}} id={id}/>
+      <label htmlFor={id} style={{padding:"8px 18px",background:busy?"#94A3B8":"#0EA5E9",color:"#fff",borderRadius:8,fontWeight:700,fontSize:13,cursor:busy?"not-allowed":"pointer",display:"inline-block"}}>{busy?"\u23F3 Analyzing\u2026":(st.ok?"\u21BB Replace file":"\u2B06 Upload PDF or Image")}</label>
+      {st.msg&&<div style={{fontSize:12,marginTop:8,fontWeight:600,color:st.ok?"#059669":"#B45309"}}>{st.msg}</div>}
+    </div>;
   }
 
   return <div>
-    <div style={{background:"#F0F9FF",border:"2px dashed #38BDF8",borderRadius:12,padding:"14px 18px",marginBottom:20}}>
-      <div style={{fontWeight:700,color:"#0369A1",fontSize:13,marginBottom:6}}>📎 Auto-Fill from Existing Credit App <span style={{color:"#DC2626",fontWeight:800,marginLeft:6}}>(Please Select APPLICATION TYPE prior to uploading)</span></div>
-      <div style={{fontSize:12,color:"#0284C7",marginBottom:10}}>Upload a PDF (up to 3 MB) or a photo of an existing credit application and we'll pre-fill the form automatically.</div>
-      <div style={{display:"flex",alignItems:"center",gap:12,flexWrap:"wrap"}}>
-        <input ref={parseRef} type="file" accept=".pdf,image/*" onChange={handleParseUpload} style={{display:"none"}} id="parse-upload"/>
-        <label htmlFor="parse-upload" style={{padding:"8px 18px",background:parsing?"#94A3B8":"#0EA5E9",color:"#fff",borderRadius:8,fontWeight:700,fontSize:13,cursor:parsing?"not-allowed":"pointer",display:"inline-block"}}>
-          {parsing?"⏳ Analyzing…":"⬆ Upload PDF or Image"}
-        </label>
-        {parseMsg&&<div style={{fontSize:12,color:parseMsg.startsWith("✓")?"#059669":"#B45309",fontWeight:600}}>{parseMsg}</div>}
-      </div>
-    </div>
     <div style={{marginBottom:20}}>
       <div style={{fontSize:13,fontWeight:700,color:"#374151",marginBottom:10,textTransform:"uppercase",letterSpacing:"0.05em"}}>Application Type</div>
       <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
-        {typeButtons.map(({k,l})=><button key={k} onClick={()=>setAppType(k)} style={{padding:"8px 16px",borderRadius:8,border:"2px solid",borderColor:appType===k?"#1D4ED8":"#E5E7EB",background:appType===k?"#1D4ED8":"#fff",color:appType===k?"#fff":"#374151",fontWeight:600,fontSize:13,cursor:"pointer",transition:"all 0.15s"}}>{l}</button>)}
+        {typeButtons.map(({k,l})=><button key={k} onClick={()=>{setAppType(k);setTypeChosen(true);}} style={{padding:"8px 16px",borderRadius:8,border:"2px solid",borderColor:appType===k?"#1D4ED8":"#E5E7EB",background:appType===k?"#1D4ED8":"#fff",color:appType===k?"#fff":"#374151",fontWeight:600,fontSize:13,cursor:"pointer",transition:"all 0.15s"}}>{l}</button>)}
       </div>
     </div>
-    {isBiz&&<>
+    <div style={{background:"#F0F9FF",border:"2px dashed #38BDF8",borderRadius:12,padding:"14px 18px",marginBottom:20}}>
+       <div style={{fontWeight:700,color:"#0369A1",fontSize:13,marginBottom:6}}>📎 Auto-Fill from Existing Credit App <span style={{color:"#DC2626",fontWeight:800,marginLeft:6}}>(Please Select APPLICATION TYPE prior to uploading)</span></div>
+       <div style={{fontSize:12,color:"#0284C7",marginBottom:10}}>{appType==="individual_cosigner"?(docMode==="separate"?"Upload a PDF (up to 3 MB) or a photo for each person and we'll pre-fill that person's section.":"Upload one PDF (up to 3 MB) or photo that has both people on it and we'll pre-fill both sections."):"Upload a PDF (up to 3 MB) or a photo of an existing credit application and we'll pre-fill the form automatically."}</div>
+       {appType==="individual_cosigner"&&<div style={{marginBottom:12}}>
+         <div style={{fontSize:12,fontWeight:700,color:"#0369A1",marginBottom:6}}>Are the Applicant and Co-Applicant on the same file?</div>
+         <div role="radiogroup" aria-label="Applicant and Co-Applicant files" style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+           {[["same","\u{1F4C4} Same file","Both people are on one PDF or photo"],["separate","\u{1F4C4}\u{1F4C4} Two files","One file for each person"]].map(([k,t,d])=><button key={k} type="button" role="radio" aria-checked={docMode===k} onClick={()=>setDocMode(k)} style={{flex:"1 1 200px",textAlign:"left",padding:"10px 14px",borderRadius:10,border:"2px solid",borderColor:docMode===k?"#0EA5E9":"#BAE6FD",background:docMode===k?"#E0F2FE":"#fff",cursor:"pointer"}}><div style={{fontWeight:800,fontSize:13,color:"#0369A1"}}>{t}</div><div style={{fontSize:12,color:"#0284C7"}}>{d}</div></button>)}
+         </div>
+       </div>}
+       {appType==="individual_cosigner"&&docMode==="separate"?<div style={{display:"flex",gap:12,flexWrap:"wrap"}}>
+         {slotUi("applicant","1 \u00B7 Applicant","The main applicant's credit application","parse-upload-a",refA)}
+         {slotUi("coapplicant","2 \u00B7 Co-Applicant (Co-Signer)","The co-applicant's credit application","parse-upload-b",refB)}
+       </div>:<div style={{display:"flex",alignItems:"center",gap:12,flexWrap:"wrap"}}>
+         <input ref={parseRef} type="file" accept=".pdf,image/*" onChange={e=>readSlot(e,"both")} style={{display:"none"}} id="parse-upload"/>
+         <label htmlFor="parse-upload" style={{padding:"8px 18px",background:(slots.both||{}).busy?"#94A3B8":"#0EA5E9",color:"#fff",borderRadius:8,fontWeight:700,fontSize:13,cursor:(slots.both||{}).busy?"not-allowed":"pointer",display:"inline-block"}}>{(slots.both||{}).busy?"\u23F3 Analyzing\u2026":"\u2B06 Upload PDF or Image"}</label>
+         {(slots.both||{}).msg&&<div style={{fontSize:12,color:slots.both.msg.startsWith("\u2713")?"#059669":"#B45309",fontWeight:600}}>{slots.both.msg}</div>}
+       </div>}
+     </div>
+     {isBiz&&<>
       <h4 style={{margin:"0 0 12px",color:"#374151",fontSize:13,fontWeight:700,textTransform:"uppercase",letterSpacing:"0.05em",borderBottom:"2px solid #F3F4F6",paddingBottom:6}}>Business Information</h4>
       <div style={{...row,marginBottom:16}}>
         <Inp label="Business Name" value={biz.business_name} onChange={v=>EB("business_name",v)} required error={SHB("business_name")}/>

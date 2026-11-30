@@ -104,16 +104,28 @@ const PROMPT = [
   '- uncertain: list the fields you filled in but are not sure about, because the writing is hard to read, smudged or cut off. Use names like primary.ssn, primary.dob, cosigner.monthly_income, business.ein.'
 ].join(String.fromCharCode(10))
 const JSON_HINT = String.fromCharCode(10) + 'Answer with one JSON object with exactly these keys: app_type, primary, cosigner, business, notes, uncertain. primary and cosigner have the keys ' + APPLICANT.join(', ') + '. business has the keys ' + BUSINESS.join(', ') + '. uncertain is a list of strings.'
+// What the broker told us about the file (so the AI does not have to guess)
+const ROLE_HINT = {
+  applicant: 'This file is for the MAIN APPLICANT only. Put that one person in primary. Leave cosigner and business empty.',
+  coapplicant: 'This file is for the CO-APPLICANT (co-signer) only. On their own form they may be written as the applicant, which is fine. Put that one person in cosigner. Leave primary and business empty.'
+}
+const TYPE_HINT = {
+  individual: 'The broker chose: Individual. Put the one applicant in primary. Leave cosigner and business empty.',
+  individual_cosigner: 'The broker chose: Applicant + Co-Applicant. The file has two people on it. Put the main applicant in primary and the co-applicant (co-signer) in cosigner.',
+  business: 'The broker chose: Business. Put the business in business and the person who signs for it in primary. Leave cosigner empty.',
+  business_cosigner: 'The broker chose: Business + Cosigner / Personal Guarantor. Put the business in business and the guarantor (co-signer) in cosigner. Leave primary empty.'
+}
 const TEST_TASK = { claudeContent: [{ type: 'text', text: 'Reply with the single word OK.' }], geminiParts: [{ text: 'Reply with the single word OK.' }], maxTokens: 20 }
 
 // What we send for a document (the same for a real upload and for the built-in test)
-function buildTask(mime, data) {
+function buildTask(mime, data, hint) {
+  const P = PROMPT + (hint ? String.fromCharCode(10) + hint : '')
   const media = { type: mime === 'application/pdf' ? 'document' : 'image', source: { type: 'base64', media_type: mime, data } }
   return {
     schema: buildSchema(false), schemaUpper: buildSchema(true), maxTokens: 4096,
-    claudeContent: [media, { type: 'text', text: PROMPT }],
-    claudeTextContent: [media, { type: 'text', text: PROMPT + JSON_HINT + ' Return only the JSON object, with no other text.' }],
-    geminiParts: [{ inlineData: { mimeType: mime, data } }, { text: PROMPT + JSON_HINT }]
+    claudeContent: [media, { type: 'text', text: P }],
+    claudeTextContent: [media, { type: 'text', text: P + JSON_HINT + ' Return only the JSON object, with no other text.' }],
+    geminiParts: [{ inlineData: { mimeType: mime, data } }, { text: P + JSON_HINT }]
   }
 }
 // A tiny made-up credit application (no real person), used by Save and Test connection to prove documents can be read
@@ -354,21 +366,35 @@ function normBusiness(o) {
   return { a, dropped }
 }
 // Turn the AI's answer into exactly what the form wants
-function normalize(raw) {
+function normalize(raw, opts) {
   raw = raw && typeof raw === 'object' ? raw : {}
   const p = normApplicant(raw.primary), c = normApplicant(raw.cosigner), b = normBusiness(raw.business)
   const some = (o, keys) => keys.some(k => o[k] !== '')
-  const hasCo = some(c.a, APPLICANT), hasBiz = some(b.a, BUSINESS.filter(k => k !== 'signer_title'))
-  const label = APP_TYPES.includes(raw.app_type) ? raw.app_type : ''
-  const isBiz = hasBiz || label.indexOf('business') === 0
-  const app_type = (isBiz ? 'business' : 'individual') + (hasCo ? '_cosigner' : '')
+  opts = opts || {}
+  const empty = () => Object.fromEntries(APPLICANT.map(k => [k, '']))
+  // A file with just one of the two people on it: that person goes where the broker said, whatever the form called them
+  let moved = ''
+  if (opts.role === 'applicant') { if (!some(p.a, APPLICANT) && some(c.a, APPLICANT)) { p.a = c.a; p.dropped = c.dropped; moved = 'toPrimary' } c.a = empty(); c.dropped = [] }
+  if (opts.role === 'coapplicant') { if (!some(c.a, APPLICANT) && some(p.a, APPLICANT)) { c.a = p.a; c.dropped = p.dropped; moved = 'toCosigner' } p.a = empty(); p.dropped = [] }
+  // the broker's chosen type wins; with no choice the AI's reading of the document decides
+  const forced = opts.role ? 'individual_cosigner' : (APP_TYPES.includes(opts.forceType) ? opts.forceType : '')
+  let hasCo, isBiz
+  if (forced) { hasCo = forced.slice(-8) === 'cosigner'; isBiz = forced.indexOf('business') === 0 }
+  else {
+    hasCo = some(c.a, APPLICANT)
+    const hasBiz = some(b.a, BUSINESS.filter(k => k !== 'signer_title'))
+    const label = APP_TYPES.includes(raw.app_type) ? raw.app_type : ''
+    isBiz = hasBiz || label.indexOf('business') === 0
+  }
+  const app_type = forced || ((isBiz ? 'business' : 'individual') + (hasCo ? '_cosigner' : ''))
   if (app_type === 'business_cosigner') { for (const k of APPLICANT) p.a[k] = ''; p.dropped.length = 0 }
   if (app_type !== 'business') b.a.signer_title = ''   // the title is only asked on a business application with no guarantor   // the form only asks for the guarantor
   const count = o => Object.values(o).filter(v => v !== '').length
   const filled = count(p.a) + (hasCo ? count(c.a) : 0) + (isBiz ? count(b.a) : 0)
   const valid = new Set([...APPLICANT.map(k => 'primary.' + k), ...(hasCo ? APPLICANT.map(k => 'cosigner.' + k) : []), ...(isBiz ? BUSINESS.map(k => 'business.' + k) : [])])
   const val = key => { const [s, k] = key.split('.'); const o = s === 'primary' ? p.a : s === 'cosigner' ? c.a : b.a; return o[k] }
-  const uncertain = [...new Set((Array.isArray(raw.uncertain) ? raw.uncertain : []).map(x => clean(x, 60)).filter(x => valid.has(x) && val(x) !== ''))].slice(0, 12)
+  const unc = (Array.isArray(raw.uncertain) ? raw.uncertain : []).map(x => String(x).replace(moved === 'toCosigner' ? /^primary[.]/ : moved === 'toPrimary' ? /^cosigner[.]/ : /^$/, moved === 'toCosigner' ? 'cosigner.' : 'primary.'))
+  const uncertain = [...new Set(unc.map(x => clean(x, 60)).filter(x => valid.has(x) && val(x) !== ''))].slice(0, 12)
   const dropped = [...p.dropped.map(k => 'primary.' + k), ...(hasCo ? c.dropped.map(k => 'cosigner.' + k) : []), ...(isBiz ? b.dropped.map(k => 'business.' + k) : [])]
   return { parsed: { app_type, primary: p.a, cosigner: hasCo ? c.a : null, business: isBiz ? b.a : null, notes: clean(raw.notes, 600) }, uncertain, dropped, filled }
 }
@@ -426,7 +452,9 @@ export default async function handler(req, res) {
   if (!cfg) return err(res, FRIENDLY.nokey, 503)
   if (tooMany(session.role + ':' + session.user_id + ':' + (session.broker_user_id || ''))) return err(res, 'That is a lot of uploads in an hour. Please try again a little later, or fill the form in by hand.', 429)
 
-  const task = buildTask(mime, data)
+  const role = body.role === 'applicant' || body.role === 'coapplicant' ? body.role : ''
+  const forceType = APP_TYPES.includes(body.app_type) ? body.app_type : ''
+  const task = buildTask(mime, data, role ? ROLE_HINT[role] : (forceType ? TYPE_HINT[forceType] : ''))
   const r = await runTask(cfg, task)
   if (!r.ok) {
     const why = String(r.detail || '').replace(/\s+/g, ' ').slice(0, 300)
@@ -434,7 +462,7 @@ export default async function handler(req, res) {
     const extra = session.role === 'admin' && why ? ' (Details for admins: ' + why + ')' : ''
     return err(res, (FRIENDLY[r.kind] || FRIENDLY.other) + extra, HTTP[r.kind] || 502)
   }
-  const out = normalize(r.value)
+  const out = normalize(r.value, { role, forceType })
   if (out.filled === 0) return err(res, 'We could not find any applicant details in that file. Please check that it is a credit application, or fill the form in by hand.', 422)
   return ok(res, { ...out, model: r.model, provider: cfg.provider })
 }
