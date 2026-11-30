@@ -1087,7 +1087,7 @@ function NotesPanel({dealNumber,isStaff}){
   </div>;
 }
 function NotificationsBell({onOpenDeal,onOpenSignup}){
-  const[data,setData]=useState({count:0,items:[],setup_needed:false}),[open,setOpen]=useState(false);
+  const[data,setData]=useState({count:0,items:[],setup_needed:false}),[open,setOpen]=useState(false),[view,setView]=useState(()=>{try{return localStorage.getItem('bell_view')==='all'?'all':'new';}catch(e){return 'new';}});
   const refresh=useCallback(async()=>{try{const r=await apiFetch('notifications');if(r&&Array.isArray(r.items))setData(r);}catch(e){}},[]);
   useEffect(()=>{refresh();const t=setInterval(refresh,60000);const h=()=>refresh();window.addEventListener('notes-seen',h);return()=>{clearInterval(t);window.removeEventListener('notes-seen',h);};},[refresh]);
   useLive(['notifs','events'],()=>{refresh();});
@@ -1096,14 +1096,17 @@ function NotificationsBell({onOpenDeal,onOpenSignup}){
   const icons={new_request:'🚗',credit_app:'📄',assigned:'👤',reassigned:'🔁',docs_uploaded:'📎',docs_complete:'✅',note:'📝',signup_request:'🤝',porter_note:'🧰'};
   function openItem(it){setOpen(false);if(it.kind==='event'&&it.unread){apiFetch('notifications?action=read',{method:'POST',body:{id:it.id}}).then(refresh).catch(()=>{});}if(String(it.deal_number||'').startsWith('SU-')&&onOpenSignup){onOpenSignup(it.deal_number);return;}if(it.deal)onOpenDeal(it.deal,it.type);}
   function markAll(){apiFetch('notifications?action=read',{method:'POST',body:{all:true}}).then(refresh).catch(()=>{});}
+  const newItems=data.items.filter(i=>i.unread),shown=view==='new'?newItems:data.items,narrow=typeof window!=='undefined'&&window.innerWidth<520;
+  function pick(v){setView(v);try{localStorage.setItem('bell_view',v);}catch(e){}}
   return <div style={{position:'relative'}}>
     <style>{'@keyframes bellShake{0%,100%{transform:rotate(0)}15%{transform:rotate(14deg)}30%{transform:rotate(-12deg)}45%{transform:rotate(9deg)}60%{transform:rotate(-6deg)}75%{transform:rotate(3deg)}}@keyframes badgePulse{0%,100%{box-shadow:0 0 0 0 rgba(239,68,68,.7)}50%{box-shadow:0 0 0 7px rgba(239,68,68,0)}}'}</style>
     <button onClick={()=>setOpen(o=>!o)} title={has?data.count+' new notification'+(data.count>1?'s':''):'No new notifications'} style={{background:'none',border:'none',cursor:'pointer',fontSize:22,position:'relative',padding:'4px 8px',animation:has?'bellShake 1.6s ease-in-out infinite':'none',transformOrigin:'50% 10%'}}>🔔{has&&<span style={{position:'absolute',top:-2,right:0,background:'#EF4444',color:'#fff',borderRadius:10,fontSize:11,fontWeight:800,padding:'1px 6px',animation:'badgePulse 1.4s infinite'}}>{data.count}</span>}</button>
-    {open&&<><div onClick={()=>setOpen(false)} style={{position:'fixed',inset:0,zIndex:2999}}/><div style={{position:'absolute',right:0,top:42,width:360,maxWidth:'calc(100vw - 24px)',maxHeight:460,overflowY:'auto',background:'#fff',borderRadius:12,boxShadow:'0 12px 40px rgba(0,0,0,.3)',zIndex:3000,border:'1px solid #E5E7EB'}}>
+    {open&&<><div onClick={()=>setOpen(false)} style={{position:'fixed',inset:0,zIndex:2999}}/><div style={{...(narrow?{position:'fixed',left:12,right:12,top:64,maxHeight:'calc(100vh - 84px)'}:{position:'absolute',right:0,top:42,width:360,maxWidth:'calc(100vw - 24px)',maxHeight:460}),overflowY:'auto',background:'#fff',borderRadius:12,boxShadow:'0 12px 40px rgba(0,0,0,.3)',zIndex:3000,border:'1px solid #E5E7EB'}}>
       <div style={{padding:'12px 14px',display:'flex',justifyContent:'space-between',alignItems:'center',borderBottom:'1px solid #F3F4F6'}}><span style={{fontWeight:700,fontSize:13,color:'#111827'}}>Notifications</span>{has&&<button onClick={markAll} style={{background:'none',border:'none',color:'#1D4ED8',fontSize:12,fontWeight:600,cursor:'pointer'}}>Mark all read</button>}</div>
+      <div role='tablist' aria-label='Notification filter' style={{display:'flex',gap:6,padding:'8px 14px',borderBottom:'1px solid #F3F4F6',background:'#F8FAFC'}}>{[['new','New Only ('+newItems.length+')'],['all','All ('+data.items.length+')']].map(([k,l])=><button key={k} type='button' role='tab' aria-selected={view===k} onClick={()=>pick(k)} style={{flex:1,padding:'6px 10px',borderRadius:16,border:'1.5px solid '+(view===k?'#1D4ED8':'#D1D5DB'),background:view===k?'#1D4ED8':'#fff',color:view===k?'#fff':'#374151',fontWeight:700,fontSize:12,cursor:'pointer'}}>{l}</button>)}</div>
       {data.setup_needed&&<div style={{padding:'8px 14px',fontSize:11,background:'#FEF3C7',color:'#92400E'}}>One-time database update needed to show request and credit app alerts.</div>}
-      {data.items.length===0&&<div style={{padding:24,color:'#9CA3AF',fontSize:13,textAlign:'center'}}>You are all caught up.</div>}
-      {data.items.map(it=><div key={it.kind+it.id} onClick={()=>openItem(it)} style={{padding:'10px 14px',borderBottom:'1px solid #F3F4F6',cursor:'pointer',display:'flex',gap:10,background:it.unread?'#EFF6FF':'#fff',opacity:it.unread?1:.7}}>
+      {shown.length===0&&<div style={{padding:24,color:'#9CA3AF',fontSize:13,textAlign:'center'}}>{view==='new'&&data.items.length>0?'No new notifications. Tap All to see earlier ones.':'You are all caught up.'}</div>}
+      {shown.map(it=><div key={it.kind+it.id} onClick={()=>openItem(it)} style={{padding:'10px 14px',borderBottom:'1px solid #F3F4F6',cursor:'pointer',display:'flex',gap:10,background:it.unread?'#EFF6FF':'#fff',opacity:it.unread?1:.7}}>
         <div style={{fontSize:20,lineHeight:'24px'}}>{icons[it.type]||'🔔'}</div>
         <div style={{flex:1,minWidth:0}}>
           <div style={{fontSize:13,fontWeight:700,color:'#111827'}}>{it.title}</div>
