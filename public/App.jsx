@@ -1627,16 +1627,16 @@ function copyText(t,done){
   try{if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(done,fallback);return;}}catch(e){}
   fallback();
 }
-function LienCard({l}){
+function LienCard({l,onEdit}){
   const[copied,setCopied]=useState(false);
   return <div style={{background:"#fff",borderRadius:12,padding:"16px 18px",boxShadow:"0 1px 6px rgba(0,0,0,0.07)",display:"flex",flexDirection:"column",gap:4,minWidth:0}}>
     <div style={{fontWeight:800,fontSize:15,lineHeight:1.3}}>{l.name}</div>
     {l.lines.map((x,i)=><div key={i} style={{fontSize:14,color:"#374151"}}>{x}</div>)}
-    <div style={{marginTop:8}}><button type="button" onClick={()=>copyText(l.text,()=>{setCopied(true);setTimeout(()=>setCopied(false),1800);})} style={{border:"1.5px solid "+(copied?"#6EE7B7":"#D1D5DB"),background:copied?"#ECFDF5":"#fff",color:copied?"#047857":"#374151",borderRadius:8,padding:"6px 12px",fontSize:13,fontWeight:700,cursor:"pointer"}}>{copied?"✓ Copied":"Copy address"}</button></div>
+    <div style={{marginTop:8}}><button type="button" onClick={()=>copyText(l.text,()=>{setCopied(true);setTimeout(()=>setCopied(false),1800);})} style={{border:"1.5px solid "+(copied?"#6EE7B7":"#D1D5DB"),background:copied?"#ECFDF5":"#fff",color:copied?"#047857":"#374151",borderRadius:8,padding:"6px 12px",fontSize:13,fontWeight:700,cursor:"pointer"}}>{copied?"✓ Copied":"Copy address"}</button>{onEdit&&<button type="button" onClick={onEdit} style={{marginLeft:8,border:"1.5px solid #BFDBFE",background:"#fff",color:"#1D4ED8",borderRadius:8,padding:"6px 12px",fontSize:13,fontWeight:700,cursor:"pointer"}}>✎ Edit</button>}</div>
   </div>;
 }
 // The price list as brokers see it: grouped by brand, price in a clear pill, how many are in stock, then fees and lienholders
-function PriceListView({view,showStock,onEdit,onAdd}){
+function PriceListView({view,showStock,onEdit,onAdd,onFee,onLien}){
   const[q,setQ]=useState("");
   const rules=view.rules||[];
   const ql=q.trim().toLowerCase();
@@ -1646,13 +1646,16 @@ function PriceListView({view,showStock,onEdit,onAdd}){
   const upd=view.sheet&&view.sheet.updated_at?new Date(view.sheet.updated_at).toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"}):"";
   const pill=r=>{const a=Number(r.adjustment)||0;const base=r.base==="msrp"?"MSRP":"Invoice";const amt="$"+Math.abs(a).toLocaleString("en-US",{minimumFractionDigits:0,maximumFractionDigits:2});const txt=a<0?base+" − "+amt:a>0?base+" + "+amt:base;return <span style={{display:"inline-block",whiteSpace:"nowrap",background:a<0?"#ECFDF5":a>0?"#FFFBEB":"#F3F4F6",color:a<0?"#047857":a>0?"#B45309":"#374151",fontWeight:800,fontSize:15,padding:"6px 12px",borderRadius:20}}>{txt}</span>;};
   const head=t=><div style={{display:"flex",alignItems:"baseline",gap:10,margin:"28px 0 10px"}}><h3 style={{margin:0,fontSize:18,fontWeight:800}}>{t[0]}</h3><span style={{fontSize:13,color:"#6B7280"}}>{t[1]}</span></div>;
+  const hide=view.costs_hidden||(rules.length===0&&!onAdd);   // no price rows to show (Your Cost off, or no list yet): only fees, lienholders and the sticker lookup
+  const dash={background:"#fff",border:"2px dashed #BFDBFE",borderRadius:12,padding:"14px 16px",color:"#1D4ED8",fontWeight:800,fontSize:14,cursor:"pointer",minHeight:84};
+  const ebtn={fontSize:12,fontWeight:700,color:"#1D4ED8",background:"#fff",border:"1.5px solid #BFDBFE",borderRadius:8,padding:"4px 10px",cursor:"pointer"};
   return <div>
     <div className="navy-keep" style={{background:"linear-gradient(135deg,#0F172A,#1E3A8A)",color:"#fff",borderRadius:16,padding:"22px 24px",marginBottom:16}}>
       <div style={{fontSize:12,letterSpacing:"0.14em",fontWeight:700,color:"#93C5FD"}}>BROOKLYN CDJR</div>
-      <div style={{fontSize:26,fontWeight:800,margin:"4px 0 6px"}}>{view.costs_hidden?"Fees & Lienholders":"Price List"}{!view.costs_hidden&&view.sheet&&view.sheet.label?" · "+view.sheet.label:""}</div>
-      {view.costs_hidden?<div style={{fontSize:14,color:"#CBD5E1",lineHeight:1.5}}>Fees, lienholders and window stickers for your deals.</div>:<div style={{fontSize:14,color:"#CBD5E1",lineHeight:1.5}}>Every price is the car's invoice price plus or minus the amount shown. That total is the <b style={{color:"#fff"}}>Your Cost</b> on each car in Browse Inventory.{upd?" Updated "+upd+".":""}</div>}
+      <div style={{fontSize:26,fontWeight:800,margin:"4px 0 6px"}}>{hide?"Fees & Lienholders":"Price List"}{!hide&&view.sheet&&view.sheet.label?" · "+view.sheet.label:""}</div>
+      {hide?<div style={{fontSize:14,color:"#CBD5E1",lineHeight:1.5}}>Fees, lienholders and window stickers for your deals.</div>:<div style={{fontSize:14,color:"#CBD5E1",lineHeight:1.5}}>Every price is the car's invoice price plus or minus the amount shown. That total is the <b style={{color:"#fff"}}>Your Cost</b> on each car in Browse Inventory.{upd?" Updated "+upd+".":""}</div>}
     </div>
-    {!view.costs_hidden&&<>{head(["Price list",rules.length+" price row"+(rules.length===1?"":"s")])}
+    {!hide&&<>{head(["Price list",rules.length+" price row"+(rules.length===1?"":"s")])}
      {onAdd&&<div style={{margin:"-2px 0 12px",display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"}}><button type="button" onClick={()=>onAdd(null)} style={{padding:"10px 18px",borderRadius:10,border:"none",background:"#1D4ED8",color:"#fff",fontWeight:800,fontSize:14,cursor:"pointer"}}>+ Add a price</button><span style={{fontSize:12,color:"#6B7280"}}>for a car that is not on the list. Use the Edit button on any row to change its price.</span></div>}
     {rules.length>6&&<input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search the price list (model, trim, year)…" style={{width:"100%",boxSizing:"border-box",padding:"10px 14px",borderRadius:10,border:"1.5px solid #D1D5DB",fontSize:14,marginBottom:12}}/>}
     {groups.map(g=><div key={g.make} style={{background:"#fff",borderRadius:14,boxShadow:"0 1px 6px rgba(0,0,0,0.07)",marginBottom:14,overflow:"hidden",borderLeft:"5px solid "+(BRAND_COLOR[g.make]||"#64748B")}}>
@@ -1665,17 +1668,22 @@ function PriceListView({view,showStock,onEdit,onAdd}){
     </div>)}
     {rules.length>0&&groups.length===0&&<div style={{padding:24,textAlign:"center",color:"#9CA3AF",background:"#fff",borderRadius:12}}>Nothing on the price list matches that.</div>}</>}
     <StickerLookup/>
-    {view.fees&&view.fees.length>0&&<>{head(["Fees","added to the deal"])}<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(160px,1fr))",gap:12}}>{view.fees.map((f,i)=><div key={i} style={{background:"#fff",borderRadius:12,padding:"14px 16px",boxShadow:"0 1px 6px rgba(0,0,0,0.07)"}}><div style={{fontSize:12,fontWeight:700,color:"#6B7280",letterSpacing:"0.04em",textTransform:"uppercase"}}>{f.name}</div><div style={{fontSize:24,fontWeight:800,marginTop:4}}>{"$"+Number(f.amount).toLocaleString("en-US",{minimumFractionDigits:0,maximumFractionDigits:2})}</div></div>)}</div></>}
-        {view.lienholders&&view.lienholders.length>0&&<>{head(["Lienholders we use","tap Copy to grab the full address"])}<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(260px,1fr))",gap:12}}>{view.lienholders.map((l,i)=><LienCard key={i} l={l}/>)}</div></>}
+    {((view.fees&&view.fees.length>0)||onFee)&&<>{head(["Fees","added to the deal"])}<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(160px,1fr))",gap:12}}>{(view.fees||[]).map((f,i)=><div key={f.id||i} style={{background:"#fff",borderRadius:12,padding:"14px 16px",boxShadow:"0 1px 6px rgba(0,0,0,0.07)"}}><div style={{fontSize:12,fontWeight:700,color:"#6B7280",letterSpacing:"0.04em",textTransform:"uppercase"}}>{f.name}</div><div style={{fontSize:24,fontWeight:800,marginTop:4}}>{"$"+Number(f.amount).toLocaleString("en-US",{minimumFractionDigits:0,maximumFractionDigits:2})}</div>{onFee&&f.id&&<div style={{marginTop:8}}><button type="button" onClick={()=>onFee(f)} style={ebtn}>✎ Edit</button></div>}</div>)}{onFee&&<button type="button" onClick={()=>onFee(null)} style={dash}>+ Add a fee</button>}</div></>}
+    {((view.lienholders&&view.lienholders.length>0)||onLien)&&<>{head(["Lienholders we use","tap Copy to grab the full address"])}<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(260px,1fr))",gap:12}}>{(view.lienholders||[]).map((l,i)=><LienCard key={l.id||i} l={l} onEdit={onLien&&l.id?()=>onLien(l):undefined}/>)}{onLien&&<button type="button" onClick={()=>onLien(null)} style={dash}>+ Add a lienholder</button>}</div></>}
   </div>;
 }
-const PRICE_TEMPLATE="BROOKLYN CDJR PRICE LIST 12/2026,,,\nYEAR,MODEL,TRIM,PRICE\n2027,1500 BIG HORN,ALL,INVOICE -4500\n2027,WRANGLER,RUBICON,INVOICE -1500\n2026/2027,DURANGO,GT V8,INVOICE -3500\n,,,\nFEES:,,,\nDOC,175,,\nNY DMV NEW PLATES,300,,\n,,,\nExample Lender 123 Main St Anytown NY 11111,,,\n";
+const PRICE_TEMPLATE="BROOKLYN CDJR PRICE LIST 12/2026,,,\nYEAR,MODEL,TRIM,PRICE\n2027,1500 BIG HORN,ALL,INVOICE -4500\n2027,WRANGLER,RUBICON,INVOICE -1500\n2026/2027,DURANGO,GT V8,INVOICE -3500\n";
 function PricingTab({isAdmin}){
   const[data,setData]=useState(null),[loadErr,setLoadErr]=useState(""),[parsed,setParsed]=useState(null),[prev,setPrev]=useState(null),[prevErr,setPrevErr]=useState(""),[checking,setChecking]=useState(false),[saving,setSaving]=useState(false),[label,setLabel]=useState(""),[msg,setMsg]=useState(null),[paste,setPaste]=useState(false),[pasteText,setPasteText]=useState(""),[confirmClear,setConfirmClear]=useState(false),[showGaps,setShowGaps]=useState(false);
-  const flash=(text,kind)=>{setMsg({text:text,kind:kind||"ok"});setTimeout(()=>setMsg(null),6000);};
+  const flashT=useRef(null);
+  const flash=(text,kind)=>{setMsg({text:text,kind:kind||"ok"});clearTimeout(flashT.current);flashT.current=setTimeout(()=>setMsg(null),6000);};   // each message gets its full 6 seconds; an older timer can no longer wipe out a newer message
   const[form,setForm]=useState(null);
   const openAdd=g=>setForm({id:"",initial:g?{year:g.year||"",model:g.model||"",trim:(g.trim&&g.trim!=="(no trim)")?g.trim:"ALL",base:"invoice"}:{base:"invoice",trim:"ALL"}});
   const openEdit=r=>setForm({id:r.id,initial:r});
+  const[feeForm,setFeeForm]=useState(null);
+  const[lienForm,setLienForm]=useState(null);
+  const openFee=f=>setFeeForm({id:f?f.id:"",initial:f||{}});
+  const openLien=l=>setLienForm({id:l?l.id:"",initial:l||{}});
   const load=useCallback(async()=>{try{const d=await apiFetch("inventory?action=pricing");setData(d);setLoadErr("");}catch(e){setLoadErr(e.message);}},[]);
   useEffect(()=>{load();},[load]);
   useEffect(()=>{const t=setInterval(load,60000);return()=>clearInterval(t);},[load]);
@@ -1726,8 +1734,8 @@ function PricingTab({isAdmin}){
             {prev.fees.length>0&&<span style={chip("#F3F4F6","#374151")}>{prev.fees.length} fees</span>}
             {prev.lienholders.length>0&&<span style={chip("#F3F4F6","#374151")}>{prev.lienholders.length} lienholders</span>}
           </div>
-          {prev.kept_fees&&<div style={{fontSize:13,color:"#6B7280",marginBottom:6}}>No fees were found in this file, so the current fees stay.</div>}
-          {prev.kept_manual>0&&<div style={{fontSize:13,color:"#1D4ED8",marginBottom:6}}>Keeping the {prev.kept_manual} price row{prev.kept_manual===1?"":"s"} you added by hand. They are marked Added by you below.</div>}{prev.kept_lienholders&&<div style={{fontSize:13,color:"#6B7280",marginBottom:6}}>No lienholders were found in this file, so the current lienholders stay.</div>}
+          {prev.ignored_fees&&<div style={{fontSize:13,color:"#6B7280",marginBottom:6}}>This file lists fees. They are ignored: your fees are managed on this page and stay as they are.</div>}
+          {prev.kept_manual>0&&<div style={{fontSize:13,color:"#1D4ED8",marginBottom:6}}>Keeping the {prev.kept_manual} price row{prev.kept_manual===1?"":"s"} you added by hand. They are marked Added by you below.</div>}{prev.ignored_lienholders&&<div style={{fontSize:13,color:"#6B7280",marginBottom:6}}>This file lists lienholders. They are ignored: your lienholders are managed on this page and stay as they are.</div>}
           {prev.skipped.length>0&&<ul style={{margin:"0 0 12px",paddingLeft:18,fontSize:13,color:"#B91C1C"}}>{prev.skipped.slice(0,6).map(x=><li key={x.row}>Row {x.row}: {x.reason}</li>)}</ul>}
           {prev.unpriced.length>0&&<div style={{fontSize:13,color:"#92400E",background:"#FFFBEB",border:"1px solid #FCD34D",borderRadius:10,padding:"10px 14px",marginBottom:12}}><b>Cars with no matching row</b> (brokers will see no Your Cost on these): {prev.unpriced.slice(0,6).map(g=>g.count+" × "+g.label).join("; ")}{prev.unpriced.length>6?"; and "+(prev.unpriced.length-6)+" more types":""}.</div>}
           <div style={{display:"flex",gap:10,flexWrap:"wrap",alignItems:"flex-end",margin:"4px 0 14px"}}>
@@ -1744,7 +1752,7 @@ function PricingTab({isAdmin}){
       <label style={{display:"flex",gap:10,alignItems:"flex-start",fontSize:14,cursor:"pointer",marginTop:10}}><input type="checkbox" checked={data.show_cost_to_brokers!==false} onChange={e=>{const v=e.target.checked;setData(d=>({...d,show_cost_to_brokers:v}));putSetting({show_cost_to_brokers:v});}} style={{marginTop:3}}/><span><b>Show Your Cost to brokers (from the price list)</b><br/><span style={{color:"#6B7280",fontSize:13}}>On: each car shows its Invoice and Your Cost, and brokers can open the price list on the Pricing page. Off: brokers see only the Invoice price, and the price rows stay hidden from them. The invoice is always shown.</span></span></label>
       {data.sheet&&<div style={{marginTop:16,paddingTop:14,borderTop:"1px solid #F3F4F6",display:"flex",gap:10,flexWrap:"wrap",alignItems:"center"}}>
         <button type="button" onClick={dlCurrent} style={obtn}>Download this price list</button>
-        {!confirmClear?<button type="button" onClick={()=>setConfirmClear(true)} style={{...obtn,color:"#B91C1C",borderColor:"#FCA5A5"}}>Remove price list</button>:<span style={{display:"inline-flex",gap:8,alignItems:"center",fontSize:13,flexWrap:"wrap"}}>Brokers will stop seeing a Your Cost, the fees and the lienholders. <button type="button" onClick={clearSheet} style={{...obtn,background:"#B91C1C",color:"#fff",borderColor:"#B91C1C"}}>Yes, remove it</button><button type="button" onClick={()=>setConfirmClear(false)} style={obtn}>Keep it</button></span>}
+        {!confirmClear?<button type="button" onClick={()=>setConfirmClear(true)} style={{...obtn,color:"#B91C1C",borderColor:"#FCA5A5"}}>Remove price list</button>:<span style={{display:"inline-flex",gap:8,alignItems:"center",fontSize:13,flexWrap:"wrap"}}>Brokers will stop seeing the price list and Your Cost. Your fees and lienholders stay. <button type="button" onClick={clearSheet} style={{...obtn,background:"#B91C1C",color:"#fff",borderColor:"#B91C1C"}}>Yes, remove it</button><button type="button" onClick={()=>setConfirmClear(false)} style={obtn}>Keep it</button></span>}
       </div>}
     </div>}
     {isAdmin&&data&&data.sheet&&gapTotal>0&&<div style={{...card,background:"#FFFBEB",border:"1px solid #FCD34D"}}>
@@ -1754,8 +1762,10 @@ function PricingTab({isAdmin}){
     </div>}
     {!data&&!loadErr&&<div style={{padding:30,textAlign:"center",color:"#9CA3AF"}}>Loading…</div>}
     {empty&&<div style={{background:"#fff",borderRadius:14,padding:40,textAlign:"center",boxShadow:"0 1px 6px rgba(0,0,0,0.07)"}}><div style={{fontSize:40}}>💲</div><div style={{fontSize:18,fontWeight:800,marginTop:6}}>{isAdmin?"No price list yet":"The price list has not been posted yet"}</div><div style={{fontSize:14,color:"#6B7280",marginTop:6}}>{isAdmin?"Upload this month's price list above and it shows up here for brokers.":"Check back soon."}</div></div>}
-    {data&&data.sheet&&<PriceListView view={data} showStock={true} onEdit={isAdmin?openEdit:undefined} onAdd={isAdmin?openAdd:undefined}/>}
+    {data&&(data.sheet||isAdmin||(data.fees&&data.fees.length>0)||(data.lienholders&&data.lienholders.length>0))&&<PriceListView view={data} showStock={true} onEdit={isAdmin?openEdit:undefined} onAdd={isAdmin?openAdd:undefined} onFee={isAdmin?openFee:undefined} onLien={isAdmin?openLien:undefined}/>}
     {form&&<PriceRowForm initial={form.initial} id={form.id} onClose={()=>setForm(null)} onDone={m=>{setForm(null);flash(m);load();}}/>}
+    {feeForm&&<FeeForm initial={feeForm.initial} id={feeForm.id} onClose={()=>setFeeForm(null)} onDone={m=>{setFeeForm(null);flash(m);load();}}/>}
+    {lienForm&&<LienForm initial={lienForm.initial} id={lienForm.id} onClose={()=>setLienForm(null)} onDone={m=>{setLienForm(null);flash(m);load();}}/>}
   </div>;
 }
 
@@ -1854,6 +1864,66 @@ function PriceRowForm({initial,id,onClose,onDone}){
       {id&&!sure&&<button type="button" onClick={()=>setSure(true)} style={{marginLeft:"auto",padding:"10px 14px",borderRadius:10,border:"none",background:"none",color:"#B91C1C",fontWeight:700,fontSize:14,cursor:"pointer"}}>Remove this row</button>}
     </div>
     {id&&sure&&<div style={{marginTop:14,padding:"12px 14px",borderRadius:10,background:"#FEF2F2",border:"1px solid #FECACA",fontSize:14,color:"#7F1D1D"}}>Remove this row? Cars it prices will lose their Your Cost.
+      <div style={{display:"flex",gap:10,marginTop:10}}><button type="button" disabled={busy} onClick={del} style={{padding:"9px 18px",borderRadius:8,border:"none",background:"#B91C1C",color:"#fff",fontWeight:800,cursor:"pointer"}}>Yes, remove it</button><button type="button" onClick={()=>setSure(false)} style={{padding:"9px 18px",borderRadius:8,border:"1.5px solid #D1D5DB",background:"#fff",color:"#374151",fontWeight:700,cursor:"pointer"}}>Keep it</button></div></div>}
+  </Modal>;
+}
+
+// ---------- admin: add, edit or remove a fee or a lienholder ----------
+function FeeForm({initial,id,onClose,onDone}){
+  const st=initial||{};
+  const[name,setName]=useState(st.name||"");
+  const[amount,setAmount]=useState(st.amount!==undefined&&st.amount!==null?String(st.amount):"");
+  const[err,setErr]=useState("");
+  const[busy,setBusy]=useState(false);
+  const[sure,setSure]=useState(false);
+  const amtN=parseFloat(String(amount).replace(/[$,\s]/g,""));
+  const canSave=!busy&&!!name.trim()&&!isNaN(amtN)&&amtN>=0;
+  async function save(){setBusy(true);setErr("");try{await apiFetch("inventory?action=pricing_item_save",{method:"POST",body:{kind:"fee",id:id,item:{name:name,amount:amount}}});onDone(id?"Fee updated.":"Fee added.");}catch(e){setErr(e.message);setBusy(false);}}
+  async function del(){setBusy(true);setErr("");try{await apiFetch("inventory?action=pricing_item_delete",{method:"POST",body:{kind:"fee",id:id}});onDone("Fee removed.");}catch(e){setErr(e.message);setBusy(false);}}
+  const lab={display:"block",fontSize:12,fontWeight:700,color:"#374151",marginBottom:4,marginTop:12};
+  const inp={width:"100%",boxSizing:"border-box",padding:"10px 12px",borderRadius:8,border:"1.5px solid #D1D5DB",fontSize:16};
+  return <Modal title={id?"Edit fee":"Add a fee"} onClose={onClose}>
+    <div style={{fontSize:13,color:"#6B7280"}}>Fees stay exactly as you set them here, even when you upload a new price list.</div>
+    <label style={lab}>Fee name</label><input style={inp} value={name} onChange={e=>setName(e.target.value)} placeholder="DOC"/>
+    <label style={lab}>Amount</label><div style={{position:"relative"}}><span style={{position:"absolute",left:12,top:10,fontSize:16,color:"#6B7280"}}>$</span><input style={{...inp,paddingLeft:26}} inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)} placeholder="175"/></div>
+    {name.trim()&&!isNaN(amtN)&&<div style={{marginTop:14,background:"#F3F4F6",borderRadius:12,padding:"12px 16px",display:"inline-block",minWidth:160}}><div style={{fontSize:12,fontWeight:700,color:"#6B7280",letterSpacing:"0.04em",textTransform:"uppercase"}}>{name.trim()}</div><div style={{fontSize:22,fontWeight:800,marginTop:2}}>{"$"+amtN.toLocaleString("en-US",{minimumFractionDigits:0,maximumFractionDigits:2})}</div></div>}
+    {err&&<div style={{marginTop:12,padding:"10px 14px",borderRadius:10,background:"#FEF2F2",border:"1px solid #FECACA",fontSize:13,color:"#991B1B"}}>{err}</div>}
+    <div style={{display:"flex",gap:10,flexWrap:"wrap",marginTop:18,alignItems:"center"}}>
+      <button type="button" disabled={!canSave} onClick={save} style={{padding:"12px 24px",borderRadius:10,border:"none",background:canSave?"#1D4ED8":"#9CA3AF",color:"#fff",fontWeight:800,fontSize:15,cursor:canSave?"pointer":"not-allowed"}}>{busy?"Saving…":(id?"Save changes":"Add fee")}</button>
+      <button type="button" onClick={onClose} style={{padding:"12px 20px",borderRadius:10,border:"1.5px solid #D1D5DB",background:"#fff",color:"#374151",fontWeight:700,fontSize:15,cursor:"pointer"}}>Cancel</button>
+      {id&&!sure&&<button type="button" onClick={()=>setSure(true)} style={{marginLeft:"auto",padding:"10px 14px",borderRadius:10,border:"none",background:"none",color:"#B91C1C",fontWeight:700,fontSize:14,cursor:"pointer"}}>Remove this fee</button>}
+    </div>
+    {id&&sure&&<div style={{marginTop:14,padding:"12px 14px",borderRadius:10,background:"#FEF2F2",border:"1px solid #FECACA",fontSize:14,color:"#7F1D1D"}}>Remove this fee? Brokers will stop seeing it.
+      <div style={{display:"flex",gap:10,marginTop:10}}><button type="button" disabled={busy} onClick={del} style={{padding:"9px 18px",borderRadius:8,border:"none",background:"#B91C1C",color:"#fff",fontWeight:800,cursor:"pointer"}}>Yes, remove it</button><button type="button" onClick={()=>setSure(false)} style={{padding:"9px 18px",borderRadius:8,border:"1.5px solid #D1D5DB",background:"#fff",color:"#374151",fontWeight:700,cursor:"pointer"}}>Keep it</button></div></div>}
+  </Modal>;
+}
+function LienForm({initial,id,onClose,onDone}){
+  const st=initial||{};
+  const NL=String.fromCharCode(10);
+  const[name,setName]=useState(st.name||"");
+  const[address,setAddress]=useState((st.lines||[]).join(NL));
+  const[err,setErr]=useState("");
+  const[busy,setBusy]=useState(false);
+  const[sure,setSure]=useState(false);
+  const lines=address.split(NL).map(x=>x.trim()).filter(Boolean);
+  const canSave=!busy&&!!name.trim()&&lines.length>0;
+  async function save(){setBusy(true);setErr("");try{await apiFetch("inventory?action=pricing_item_save",{method:"POST",body:{kind:"lien",id:id,item:{name:name,address:address}}});onDone(id?"Lienholder updated.":"Lienholder added.");}catch(e){setErr(e.message);setBusy(false);}}
+  async function del(){setBusy(true);setErr("");try{await apiFetch("inventory?action=pricing_item_delete",{method:"POST",body:{kind:"lien",id:id}});onDone("Lienholder removed.");}catch(e){setErr(e.message);setBusy(false);}}
+  const lab={display:"block",fontSize:12,fontWeight:700,color:"#374151",marginBottom:4,marginTop:12};
+  const inp={width:"100%",boxSizing:"border-box",padding:"10px 12px",borderRadius:8,border:"1.5px solid #D1D5DB",fontSize:16};
+  return <Modal title={id?"Edit lienholder":"Add a lienholder"} onClose={onClose}>
+    <div style={{fontSize:13,color:"#6B7280"}}>Lienholders stay exactly as you set them here, even when you upload a new price list.</div>
+    <label style={lab}>Lienholder name</label><input style={inp} value={name} onChange={e=>setName(e.target.value)} placeholder="Fusion AF"/>
+    <label style={lab}>Address</label><textarea style={{...inp,minHeight:84,fontFamily:"inherit",resize:"vertical"}} value={address} onChange={e=>setAddress(e.target.value)} placeholder={"123 Main St"+NL+"Anytown, NY 11111"}/>
+    <div style={{fontSize:12,color:"#6B7280",marginTop:4}}>One line per row: the street (or PO Box) first, then the city, state and ZIP.</div>
+    {name.trim()&&lines.length>0&&<div style={{marginTop:14,background:"#F3F4F6",borderRadius:12,padding:"12px 16px"}}><div style={{fontSize:11,fontWeight:700,color:"#6B7280",letterSpacing:"0.06em",marginBottom:4}}>THIS IS WHAT COPY ADDRESS GIVES</div><div style={{whiteSpace:"pre-line",fontSize:14,color:"#111827"}}><b>{name.trim()}</b>{NL}{lines.join(NL)}</div></div>}
+    {err&&<div style={{marginTop:12,padding:"10px 14px",borderRadius:10,background:"#FEF2F2",border:"1px solid #FECACA",fontSize:13,color:"#991B1B"}}>{err}</div>}
+    <div style={{display:"flex",gap:10,flexWrap:"wrap",marginTop:18,alignItems:"center"}}>
+      <button type="button" disabled={!canSave} onClick={save} style={{padding:"12px 24px",borderRadius:10,border:"none",background:canSave?"#1D4ED8":"#9CA3AF",color:"#fff",fontWeight:800,fontSize:15,cursor:canSave?"pointer":"not-allowed"}}>{busy?"Saving…":(id?"Save changes":"Add lienholder")}</button>
+      <button type="button" onClick={onClose} style={{padding:"12px 20px",borderRadius:10,border:"1.5px solid #D1D5DB",background:"#fff",color:"#374151",fontWeight:700,fontSize:15,cursor:"pointer"}}>Cancel</button>
+      {id&&!sure&&<button type="button" onClick={()=>setSure(true)} style={{marginLeft:"auto",padding:"10px 14px",borderRadius:10,border:"none",background:"none",color:"#B91C1C",fontWeight:700,fontSize:14,cursor:"pointer"}}>Remove this lienholder</button>}
+    </div>
+    {id&&sure&&<div style={{marginTop:14,padding:"12px 14px",borderRadius:10,background:"#FEF2F2",border:"1px solid #FECACA",fontSize:14,color:"#7F1D1D"}}>Remove this lienholder? Brokers will stop seeing it.
       <div style={{display:"flex",gap:10,marginTop:10}}><button type="button" disabled={busy} onClick={del} style={{padding:"9px 18px",borderRadius:8,border:"none",background:"#B91C1C",color:"#fff",fontWeight:800,cursor:"pointer"}}>Yes, remove it</button><button type="button" onClick={()=>setSure(false)} style={{padding:"9px 18px",borderRadius:8,border:"1.5px solid #D1D5DB",background:"#fff",color:"#374151",fontWeight:700,cursor:"pointer"}}>Keep it</button></div></div>}
   </Modal>;
 }

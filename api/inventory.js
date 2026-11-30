@@ -219,6 +219,28 @@ function topMake(obj) { let b = '', n = 0; for (const k in obj) if (obj[k] > n) 
 function ruleHash(r) { let h = 5381; const t = [r.year, r.model, r.trim, r.price, r.row, r.manual ? 'm' : ''].join('|'); for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0; return h.toString(36) }
 function withIds(rules) { const seen = {}; return (rules || []).map(r => { const h = ruleHash(r); seen[h] = (seen[h] || 0) + 1; return { ...r, id: r.id || h + (seen[h] > 1 ? '-' + seen[h] : '') } }) }
 const newId = () => 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
+// Fees and lienholders are kept by hand on the Pricing page. Each gets a stable id so one can be edited or removed.
+function itemHash(t) { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0; return h.toString(36) }
+function withItemIds(items, keyFn) { const seen = {}; return (Array.isArray(items) ? items : []).map(x => { const h = itemHash(keyFn(x)); seen[h] = (seen[h] || 0) + 1; return { ...x, id: x.id || 'f' + h + (seen[h] > 1 ? '-' + seen[h] : '') } }) }
+const feeKey = f => (f.name || '') + '|' + f.amount
+const lienKey = l => l.text || l.name || ''
+function cleanFee(it) {
+  it = it || {}
+  const name = clip(it.name, 60), amt = parseMoney(it.amount)
+  if (!name) return { ok: false, reason: 'Enter a name for the fee, like DOC or NY DMV New Plates' }
+  if (amt == null || amt < 0) return { ok: false, reason: 'Enter the amount as a dollar number, like 175' }
+  if (amt > 100000) return { ok: false, reason: 'That amount is unreasonably large' }
+  return { ok: true, item: { name, amount: round2(amt) } }
+}
+function cleanLien(it) {
+  it = it || {}
+  const name = clip(it.name, 80)
+  if (!name) return { ok: false, reason: 'Enter the lienholder name' }
+  const raw = Array.isArray(it.lines) ? it.lines : String(it.address || '').split(/\r?\n/)
+  const lines = raw.map(x => clip(x, 120)).filter(Boolean).slice(0, 4)
+  if (!lines.length) return { ok: false, reason: 'Enter the address: the street on the first line, then the city, state and ZIP' }
+  return { ok: true, item: { name, lines, text: [name].concat(lines).join('\n') } }
+}
 // Which row (by position) each car gets, or null
 function hitsFor(rules, cars) { const comp = rules.map(compileRule); return cars.map(c => (comp.length ? bestRule(comp, carKey(c)) : null)) }
 // A price typed in by an admin: year, model, trim, invoice or MSRP, plus or minus, amount
@@ -259,8 +281,8 @@ function viewOf(sheet, ev, admin) {
   return {
     sheet: rules.length ? { title: sheet.title || '', label: sheet.label || '', updated_at: sheet.updated_at || sheet.uploaded_at || null, count: rules.length } : null,
     rules: rules.map((r, i) => ({ year: r.year, model: r.model, trim: r.trim, price: r.price, base: r.base, adjustment: r.adjustment, make: topMake(ev.makes[i]), cars: ev.counts[i], ...(admin ? { id: r.id, manual: !!r.manual, edited: !!r.edited, orig_price: r.orig_price || '', by: r.by || '' } : {}) })),
-    fees: (sheet && sheet.fees) || [],
-    lienholders: (sheet && sheet.lienholders) || [],
+    fees: withItemIds(sheet && sheet.fees, feeKey).map(f => (admin ? f : { name: f.name, amount: f.amount })),
+    lienholders: withItemIds(sheet && sheet.lienholders, lienKey).map(l => (admin ? l : { name: l.name, lines: l.lines, text: l.text })),
     show_cost_to_brokers: !(sheet && sheet.show_cost_to_brokers === false)
   }
 }
@@ -308,14 +330,17 @@ export default async function handler(req, res) {
         const keepManual = ((before && before.rules) || []).filter(r => r.manual)   // prices an admin added by hand stay when a new list is uploaded
         const allRules = [...keepManual, ...c.rules]
         const ev = evaluate(allRules, cars)
-        const keptFees = !c.fees.length && !!(before && before.fees && before.fees.length), keptLien = !c.lienholders.length && !!(before && before.lienholders && before.lienholders.length)
+        // Fees and lienholders are managed by hand on the Pricing page: once there are some (or an admin has edited them) an upload never changes them
+        const feesLocked = !!(before && (before.fees_locked || (before.fees && before.fees.length))), lienLocked = !!(before && (before.lienholders_locked || (before.lienholders && before.lienholders.length)))
+        const keptFees = feesLocked, keptLien = lienLocked
         const label = clip(body.label, 60) || c.label || new Date().toLocaleString('en-US', { month: 'long', year: 'numeric' })
         const next = {
           title: c.title || (before && before.title) || '', label, uploaded_at: new Date().toISOString(), by: me ? me.name : null,
           show_cost_to_brokers: before ? before.show_cost_to_brokers !== false : true,
-          rules: withIds(allRules), fees: keptFees ? before.fees : c.fees, lienholders: keptLien ? before.lienholders : c.lienholders
+          rules: withIds(allRules), fees: feesLocked ? (before.fees || []) : c.fees, lienholders: lienLocked ? (before.lienholders || []) : c.lienholders,
+          fees_locked: feesLocked || c.fees.length > 0, lienholders_locked: lienLocked || c.lienholders.length > 0
         }
-        const out = { ...viewOf(next, ev, true), label, rules_ok: c.rules.length, total: c.total, skipped: c.skipped.slice(0, 20), skipped_total: c.skipped.length, stats: ev.stats, sample: ev.sample, unpriced: ev.groups.slice(0, 100), kept_fees: keptFees, kept_lienholders: keptLien, unused_rules: ev.counts.filter(n => n === 0).length, kept_manual: keepManual.length }
+        const out = { ...viewOf(next, ev, true), label, rules_ok: c.rules.length, total: c.total, skipped: c.skipped.slice(0, 20), skipped_total: c.skipped.length, stats: ev.stats, sample: ev.sample, unpriced: ev.groups.slice(0, 100), kept_fees: keptFees, kept_lienholders: keptLien, unused_rules: ev.counts.filter(n => n === 0).length, kept_manual: keepManual.length, ignored_fees: feesLocked && c.fees.length > 0, ignored_lienholders: lienLocked && c.lienholders.length > 0 }
         if (action === 'pricing_preview') return ok(res, out)
         await writePricing(next)
         return ok(res, { ...out, saved: true })
@@ -353,6 +378,29 @@ export default async function handler(req, res) {
         await writePricing({ ...cur, rules: next })
         return ok(res, { ...info, saved: true, id: rule.id })
       }
+      if (req.method === 'POST' && (action === 'pricing_item_save' || action === 'pricing_item_delete')) {
+        const kind = body.kind === 'lien' ? 'lien' : body.kind === 'fee' ? 'fee' : ''
+        if (!kind) return err(res, 'Choose fees or lienholders')
+        const cur = (await readPricing(true)) || { rules: [] }
+        const key = kind === 'fee' ? 'fees' : 'lienholders', keyFn = kind === 'fee' ? feeKey : lienKey
+        const list = withItemIds(cur[key], keyFn)
+        const id = body.id ? String(body.id) : ''
+        let idx = -1
+        if (id) { idx = list.findIndex(x => x.id === id); if (idx < 0) return err(res, 'That ' + (kind === 'fee' ? 'fee' : 'lienholder') + ' is no longer on the list. Reload the page and try again.', 409) }
+        let next
+        if (action === 'pricing_item_delete') {
+          if (idx < 0) return err(res, 'Choose one to remove')
+          next = list.filter((x, i) => i !== idx)
+        } else {
+          const p = kind === 'fee' ? cleanFee(body.item) : cleanLien(body.item)
+          if (!p.ok) return err(res, p.reason)
+          const item = { ...p.item, id: idx >= 0 ? list[idx].id : newId() }
+          next = idx >= 0 ? list.map((x, i) => (i === idx ? item : x)) : [...list, item]
+          if (next.length > 60) return err(res, 'That is too many entries')
+        }
+        await writePricing({ ...cur, [key]: next, [kind === 'fee' ? 'fees_locked' : 'lienholders_locked']: true })
+        return ok(res, { saved: true, count: next.length })
+      }
       if (req.method === 'PUT' && action === 'pricing_settings') {
         const cur = (await readPricing(true)) || { rules: [] }
         const next = { ...cur }
@@ -363,8 +411,9 @@ export default async function handler(req, res) {
         return ok(res, { show_cost_to_brokers: next.show_cost_to_brokers !== false })
       }
       if (req.method === 'POST' && action === 'pricing_clear') {
-        await supabase.storage.from(META_BUCKET).remove([PRICING_PATH])
-        _pricing = { at: Date.now(), val: null }
+        const cur = await readPricing(true)
+        // the price rows go; the fees, the lienholders and the Your Cost switch are kept by hand and stay
+        await writePricing({ fees: (cur && cur.fees) || [], lienholders: (cur && cur.lienholders) || [], fees_locked: !!(cur && cur.fees_locked), lienholders_locked: !!(cur && cur.lienholders_locked), show_cost_to_brokers: cur ? cur.show_cost_to_brokers : undefined, rules: [] })
         return ok(res, { cleared: true })
       }
     } catch (e) { return err(res, 'Pricing failed: ' + e.message, 500) }
