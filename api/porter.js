@@ -231,7 +231,7 @@ export default async function handler(req, res) {
     return ok(res, { ok: true })
   }
 
-  // ---- Get Ready columns (office only): add, rename, recolour, reorder and remove ----
+  // ---- Get Ready columns (office only): add, rename, recolor, reorder and remove ----
   const colorOk = c => String(c).length === 7 && String(c)[0] === '#' && String(c).slice(1).split('').every(ch => '0123456789abcdefABCDEF'.includes(ch))
   const slugOf = label => String(label).toLowerCase().split('').map(ch => ('abcdefghijklmnopqrstuvwxyz0123456789'.includes(ch) ? ch : '_')).join('').split('_').filter(Boolean).join('_').slice(0, 26) || 'column'
   const columnRows = async () => { const { data } = await supabase.from('porter_columns').select('*').order('sort_order', { ascending: true }); return data || [] }
@@ -259,7 +259,7 @@ export default async function handler(req, res) {
     const label = String(body.label || '').trim().slice(0, 40)
     const color = body.color === undefined || body.color === '' ? '#6B7280' : String(body.color)
     if (!label) return err(res, 'Give the column a name')
-    if (!colorOk(color)) return err(res, 'Pick a colour like #3B82F6')
+    if (!colorOk(color)) return err(res, 'Pick a color like #3B82F6')
     const bad = await readyToEdit()
     if (bad) return err(res, bad, 500)
     const list = await columnRows()
@@ -287,7 +287,7 @@ export default async function handler(req, res) {
       if (list.some(c => c.col_key !== col.col_key && c.label.toLowerCase() === l.toLowerCase())) return err(res, 'There is already a column with that name')
       upd.label = l
     }
-    if (body.color !== undefined) { if (!colorOk(body.color)) return err(res, 'Pick a colour like #3B82F6'); upd.color = String(body.color) }
+    if (body.color !== undefined) { if (!colorOk(body.color)) return err(res, 'Pick a color like #3B82F6'); upd.color = String(body.color) }
     if (body.auto_hide !== undefined) upd.auto_hide = !!body.auto_hide
     if (!Object.keys(upd).length) return err(res, 'Nothing to change')
     const { error } = await supabase.from('porter_columns').update(upd).eq('id', col.id)
