@@ -12,7 +12,7 @@ async function fileStamp(path) {
   let v = ''
   try {
     const { data, error } = await supabase.storage.from('deal-docs').download(path)
-    if (!error && data) { const j = JSON.parse(await data.text()); v = [j.refreshed_at, j.rows, j.uploaded_at, j.updated_at, j.show_invoice_to_brokers, Array.isArray(j.rules) ? j.rules.length : '', j.label].join('|') }
+    if (!error && data) { const j = JSON.parse(await data.text()); v = [j.refreshed_at, j.rows, j.uploaded_at, j.updated_at, j.show_cost_to_brokers, Array.isArray(j.rules) ? j.rules.length : '', j.label].join('|') }
   } catch (e) { /* nothing there yet */ }
   _stamps[path] = { at: Date.now(), v }
   return v

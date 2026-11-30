@@ -1355,7 +1355,7 @@ function BrokerPortal({broker,onLogout,initialDeals}){
               <div><span style={{fontSize:11,color:"#9CA3AF",display:"block"}}>EXTERIOR</span><span style={{fontSize:12}}>{v.exterior_color}</span></div>
               <div><span style={{fontSize:11,color:"#9CA3AF",display:"block"}}>AGE (DAYS)</span><span style={{fontSize:13,fontWeight:600,color:v.age_days>60?"#EF4444":"#374151"}}>{v.age_days}</span></div>
             </div>
-            {v.your_cost!=null&&<div style={{marginTop:12,paddingTop:10,borderTop:"1px solid #F3F4F6"}}>{v.invoice!=null&&<div style={{display:"flex",justifyContent:"space-between",fontSize:12,color:"#6B7280",marginBottom:4}}><span>Invoice</span><span>{costFmt(v.invoice)}</span></div>}<div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline"}}><span style={{fontSize:11,fontWeight:800,letterSpacing:"0.08em",color:"#374151"}}>YOUR COST</span><span style={{fontSize:20,fontWeight:800,color:"#0F172A"}}>{costFmt(v.your_cost)}</span></div></div>}
+            {(v.your_cost!=null||v.invoice!=null)&&<div style={{marginTop:12,paddingTop:10,borderTop:"1px solid #F3F4F6"}}>{v.invoice!=null&&<div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",fontSize:v.your_cost!=null?12:14,color:v.your_cost!=null?"#6B7280":"#111827",fontWeight:v.your_cost!=null?400:700,marginBottom:v.your_cost!=null?4:0}}><span>Invoice</span><span>{costFmt(v.invoice)}</span></div>}{v.your_cost!=null&&<div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline"}}><span style={{fontSize:11,fontWeight:800,letterSpacing:"0.08em",color:"#374151"}}>YOUR COST</span><span style={{fontSize:20,fontWeight:800,color:"#0F172A"}}>{costFmt(v.your_cost)}</span></div>}</div>}
             {stickerUrl(v)&&<div style={{marginTop:10}}><StickerLink v={v}/></div>}
             {sel===v.vin&&<div style={{marginTop:14,paddingTop:14,borderTop:"1px solid #E5E7EB"}}><Btn style={{width:"100%"}} onClick={e=>{e.stopPropagation();setShowReq(true);}}>Request This Vehicle →</Btn></div>}
             {requested&&<div style={{marginTop:10,padding:"8px 12px",background:"#FFFBEB",borderRadius:8,fontSize:12,color:"#92400E"}}>✓ Already requested — view in My Deals</div>}{v.select_inventory&&<div style={{display:"flex",justifyContent:"flex-end",marginTop:10}}><SelectStar/></div>}
@@ -1600,7 +1600,7 @@ function parsePriceSheet(text){
   const m=title.match(/(\d{1,2})\s*\/\s*(\d{4})/);
   const months=["January","February","March","April","May","June","July","August","September","October","November","December"];
   const label=m&&Number(m[1])>=1&&Number(m[1])<=12?months[Number(m[1])-1]+" "+m[2]:"";
-  return{title,label,rows,fees,lienholders:lien,window_sticker_url:url};
+  return{title,label,rows,fees,lienholders:lien};
 }
 const PRICE_KEEP=new Set(["GC","GT","SLT","V6","V8","FCU","CU","AF","NY","US","DMV","DOC"]);
 function prettyCase(str){
@@ -1649,10 +1649,10 @@ function PriceListView({view,showStock,onEdit,onAdd}){
   return <div>
     <div className="navy-keep" style={{background:"linear-gradient(135deg,#0F172A,#1E3A8A)",color:"#fff",borderRadius:16,padding:"22px 24px",marginBottom:16}}>
       <div style={{fontSize:12,letterSpacing:"0.14em",fontWeight:700,color:"#93C5FD"}}>BROOKLYN CDJR</div>
-      <div style={{fontSize:26,fontWeight:800,margin:"4px 0 6px"}}>Price List{view.sheet&&view.sheet.label?" · "+view.sheet.label:""}</div>
-      <div style={{fontSize:14,color:"#CBD5E1",lineHeight:1.5}}>Every price is the car's invoice price plus or minus the amount shown. That total is the <b style={{color:"#fff"}}>Your Cost</b> on each car in Browse Inventory.{upd?" Updated "+upd+".":""}</div>
+      <div style={{fontSize:26,fontWeight:800,margin:"4px 0 6px"}}>{view.costs_hidden?"Fees & Lienholders":"Price List"}{!view.costs_hidden&&view.sheet&&view.sheet.label?" · "+view.sheet.label:""}</div>
+      {view.costs_hidden?<div style={{fontSize:14,color:"#CBD5E1",lineHeight:1.5}}>Fees, lienholders and window stickers for your deals.</div>:<div style={{fontSize:14,color:"#CBD5E1",lineHeight:1.5}}>Every price is the car's invoice price plus or minus the amount shown. That total is the <b style={{color:"#fff"}}>Your Cost</b> on each car in Browse Inventory.{upd?" Updated "+upd+".":""}</div>}
     </div>
-    {head(["Price list",rules.length+" price row"+(rules.length===1?"":"s")])}
+    {!view.costs_hidden&&<>{head(["Price list",rules.length+" price row"+(rules.length===1?"":"s")])}
      {onAdd&&<div style={{margin:"-2px 0 12px",display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"}}><button type="button" onClick={()=>onAdd(null)} style={{padding:"10px 18px",borderRadius:10,border:"none",background:"#1D4ED8",color:"#fff",fontWeight:800,fontSize:14,cursor:"pointer"}}>+ Add a price</button><span style={{fontSize:12,color:"#6B7280"}}>for a car that is not on the list. Use the Edit button on any row to change its price.</span></div>}
     {rules.length>6&&<input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search the price list (model, trim, year)…" style={{width:"100%",boxSizing:"border-box",padding:"10px 14px",borderRadius:10,border:"1.5px solid #D1D5DB",fontSize:14,marginBottom:12}}/>}
     {groups.map(g=><div key={g.make} style={{background:"#fff",borderRadius:14,boxShadow:"0 1px 6px rgba(0,0,0,0.07)",marginBottom:14,overflow:"hidden",borderLeft:"5px solid "+(BRAND_COLOR[g.make]||"#64748B")}}>
@@ -1663,21 +1663,20 @@ function PriceListView({view,showStock,onEdit,onAdd}){
         <div style={{textAlign:"right"}}>{pill(r)}{showStock&&<div style={{fontSize:12,color:r.cars?"#6B7280":"#9CA3AF",marginTop:4}}>{r.cars?r.cars+" in stock":"none in stock"}</div>}{(r.manual||r.edited||(onEdit&&r.id))&&<div style={{marginTop:6,display:"flex",gap:6,justifyContent:"flex-end",alignItems:"center",flexWrap:"wrap"}}>{r.manual&&<span style={{fontSize:11,fontWeight:800,color:"#1D4ED8",background:"#EFF6FF",padding:"2px 8px",borderRadius:99}}>Added by you</span>}{r.edited&&<span style={{fontSize:11,fontWeight:800,color:"#92400E",background:"#FFFBEB",padding:"2px 8px",borderRadius:99}}>Edited</span>}{onEdit&&r.id&&<button type="button" onClick={()=>onEdit(r)} style={{fontSize:12,fontWeight:700,color:"#1D4ED8",background:"#fff",border:"1.5px solid #BFDBFE",borderRadius:8,padding:"4px 10px",cursor:"pointer"}}>✎ Edit</button>}</div>}{r.edited&&r.orig_price&&<div style={{fontSize:11,color:"#9CA3AF",marginTop:3}}>List said {prettyPrice(r.orig_price)}</div>}</div>
       </div>;})}
     </div>)}
-    {rules.length>0&&groups.length===0&&<div style={{padding:24,textAlign:"center",color:"#9CA3AF",background:"#fff",borderRadius:12}}>Nothing on the price list matches that.</div>}
+    {rules.length>0&&groups.length===0&&<div style={{padding:24,textAlign:"center",color:"#9CA3AF",background:"#fff",borderRadius:12}}>Nothing on the price list matches that.</div>}</>}
     <StickerLookup/>
     {view.fees&&view.fees.length>0&&<>{head(["Fees","added to the deal"])}<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(160px,1fr))",gap:12}}>{view.fees.map((f,i)=><div key={i} style={{background:"#fff",borderRadius:12,padding:"14px 16px",boxShadow:"0 1px 6px rgba(0,0,0,0.07)"}}><div style={{fontSize:12,fontWeight:700,color:"#6B7280",letterSpacing:"0.04em",textTransform:"uppercase"}}>{f.name}</div><div style={{fontSize:24,fontWeight:800,marginTop:4}}>{"$"+Number(f.amount).toLocaleString("en-US",{minimumFractionDigits:0,maximumFractionDigits:2})}</div></div>)}</div></>}
-    {view.window_sticker_url&&<div style={{marginTop:18}}><a href={view.window_sticker_url} target="_blank" rel="noopener noreferrer" style={{display:"inline-flex",alignItems:"center",gap:8,background:"#fff",border:"1.5px solid #1D4ED8",color:"#1D4ED8",fontWeight:700,fontSize:15,padding:"11px 18px",borderRadius:10,textDecoration:"none",boxShadow:"0 1px 6px rgba(0,0,0,0.07)"}}>🔗 Window Sticker Lookup</a></div>}
-    {view.lienholders&&view.lienholders.length>0&&<>{head(["Lienholders we use","tap Copy to grab the full address"])}<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(260px,1fr))",gap:12}}>{view.lienholders.map((l,i)=><LienCard key={i} l={l}/>)}</div></>}
+        {view.lienholders&&view.lienholders.length>0&&<>{head(["Lienholders we use","tap Copy to grab the full address"])}<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(260px,1fr))",gap:12}}>{view.lienholders.map((l,i)=><LienCard key={i} l={l}/>)}</div></>}
   </div>;
 }
 const PRICE_TEMPLATE="BROOKLYN CDJR PRICE LIST 12/2026,,,\nYEAR,MODEL,TRIM,PRICE\n2027,1500 BIG HORN,ALL,INVOICE -4500\n2027,WRANGLER,RUBICON,INVOICE -1500\n2026/2027,DURANGO,GT V8,INVOICE -3500\n,,,\nFEES:,,,\nDOC,175,,\nNY DMV NEW PLATES,300,,\n,,,\nExample Lender 123 Main St Anytown NY 11111,,,\n";
 function PricingTab({isAdmin}){
-  const[data,setData]=useState(null),[loadErr,setLoadErr]=useState(""),[parsed,setParsed]=useState(null),[prev,setPrev]=useState(null),[prevErr,setPrevErr]=useState(""),[checking,setChecking]=useState(false),[saving,setSaving]=useState(false),[label,setLabel]=useState(""),[msg,setMsg]=useState(null),[paste,setPaste]=useState(false),[pasteText,setPasteText]=useState(""),[confirmClear,setConfirmClear]=useState(false),[urlText,setUrlText]=useState(""),[showGaps,setShowGaps]=useState(false);
+  const[data,setData]=useState(null),[loadErr,setLoadErr]=useState(""),[parsed,setParsed]=useState(null),[prev,setPrev]=useState(null),[prevErr,setPrevErr]=useState(""),[checking,setChecking]=useState(false),[saving,setSaving]=useState(false),[label,setLabel]=useState(""),[msg,setMsg]=useState(null),[paste,setPaste]=useState(false),[pasteText,setPasteText]=useState(""),[confirmClear,setConfirmClear]=useState(false),[showGaps,setShowGaps]=useState(false);
   const flash=(text,kind)=>{setMsg({text:text,kind:kind||"ok"});setTimeout(()=>setMsg(null),6000);};
   const[form,setForm]=useState(null);
   const openAdd=g=>setForm({id:"",initial:g?{year:g.year||"",model:g.model||"",trim:(g.trim&&g.trim!=="(no trim)")?g.trim:"ALL",base:"invoice"}:{base:"invoice",trim:"ALL"}});
   const openEdit=r=>setForm({id:r.id,initial:r});
-  const load=useCallback(async()=>{try{const d=await apiFetch("inventory?action=pricing");setData(d);setUrlText(d.window_sticker_url||"");setLoadErr("");}catch(e){setLoadErr(e.message);}},[]);
+  const load=useCallback(async()=>{try{const d=await apiFetch("inventory?action=pricing");setData(d);setLoadErr("");}catch(e){setLoadErr(e.message);}},[]);
   useEffect(()=>{load();},[load]);
   useEffect(()=>{const t=setInterval(load,60000);return()=>clearInterval(t);},[load]);
   async function runPreview(p){setChecking(true);setPrevErr("");try{const r=await apiFetch("inventory?action=pricing_preview",{method:"POST",body:{sheet:p}});setPrev(r);}catch(e){setPrev(null);setPrevErr(e.message);}finally{setChecking(false);}}
@@ -1742,12 +1741,7 @@ function PricingTab({isAdmin}){
     </div>}
     {isAdmin&&data&&<div style={card}>
       <h3 style={h3}>Settings</h3>
-      <label style={{display:"flex",gap:10,alignItems:"flex-start",fontSize:14,cursor:"pointer",marginTop:10}}><input type="checkbox" checked={data.show_invoice_to_brokers!==false} onChange={e=>{const v=e.target.checked;setData(d=>({...d,show_invoice_to_brokers:v}));putSetting({show_invoice_to_brokers:v});}} style={{marginTop:3}}/><span><b>Show the invoice price to brokers</b><br/><span style={{color:"#6B7280",fontSize:13}}>On: each car shows its Invoice and Your Cost. Off: brokers see only Your Cost.</span></span></label>
-      <div style={{marginTop:16,paddingTop:14,borderTop:"1px solid #F3F4F6"}}>
-        <label style={{display:"block",fontSize:14,fontWeight:700,marginBottom:4}}>Extra window sticker link (optional)</label>
-        <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><input value={urlText} onChange={e=>setUrlText(e.target.value)} placeholder="https://…" style={{flex:"1 1 280px",padding:"9px 12px",borderRadius:8,border:"1.5px solid #D1D5DB",fontSize:14}}/><button type="button" onClick={()=>putSetting({window_sticker_url:urlText.trim()},urlText.trim()?"Window sticker link saved.":"Window sticker link removed.")} style={obtn}>Save link</button></div>
-        <div style={{fontSize:12,color:"#6B7280",marginTop:4}}>Optional: adds one more button to the Pricing page. Every car already links to its make's window sticker, and the lookup box handles any VIN.</div>
-      </div>
+      <label style={{display:"flex",gap:10,alignItems:"flex-start",fontSize:14,cursor:"pointer",marginTop:10}}><input type="checkbox" checked={data.show_cost_to_brokers!==false} onChange={e=>{const v=e.target.checked;setData(d=>({...d,show_cost_to_brokers:v}));putSetting({show_cost_to_brokers:v});}} style={{marginTop:3}}/><span><b>Show Your Cost to brokers (from the price list)</b><br/><span style={{color:"#6B7280",fontSize:13}}>On: each car shows its Invoice and Your Cost, and brokers can open the price list on the Pricing page. Off: brokers see only the Invoice price, and the price rows stay hidden from them. The invoice is always shown.</span></span></label>
       {data.sheet&&<div style={{marginTop:16,paddingTop:14,borderTop:"1px solid #F3F4F6",display:"flex",gap:10,flexWrap:"wrap",alignItems:"center"}}>
         <button type="button" onClick={dlCurrent} style={obtn}>Download this price list</button>
         {!confirmClear?<button type="button" onClick={()=>setConfirmClear(true)} style={{...obtn,color:"#B91C1C",borderColor:"#FCA5A5"}}>Remove price list</button>:<span style={{display:"inline-flex",gap:8,alignItems:"center",fontSize:13,flexWrap:"wrap"}}>Brokers will stop seeing a Your Cost, the fees and the lienholders. <button type="button" onClick={clearSheet} style={{...obtn,background:"#B91C1C",color:"#fff",borderColor:"#B91C1C"}}>Yes, remove it</button><button type="button" onClick={()=>setConfirmClear(false)} style={obtn}>Keep it</button></span>}

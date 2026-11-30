@@ -196,8 +196,7 @@ function cleanSheet(p) {
   for (const f of (Array.isArray(p.fees) ? p.fees.slice(0, 40) : [])) { const amt = parseMoney(f && f.amount); const nm = clip(f && f.name, 60); if (nm && amt != null && amt >= 0) fees.push({ name: titleCase(nm), amount: round2(amt) }) }
   const lienholders = []
   for (const b of (Array.isArray(p.lienholders) ? p.lienholders.slice(0, 80) : [])) { const l = formatLien(Array.isArray(b) ? b : [b]); if (l && l.name) lienholders.push(l) }
-  const url = clip(p.window_sticker_url, 500)
-  return { title: clip(p.title, 120), label: clip(p.label, 60) || titleLabel(p.title), rules, skipped, total: rows.length, fees, lienholders, window_sticker_url: /^https?:\/\//i.test(url) ? url : '' }
+  return { title: clip(p.title, 120), label: clip(p.label, 60) || titleLabel(p.title), rules, skipped, total: rows.length, fees, lienholders }
 }
 async function loadCars(cols) {
   const out = []
@@ -262,8 +261,7 @@ function viewOf(sheet, ev, admin) {
     rules: rules.map((r, i) => ({ year: r.year, model: r.model, trim: r.trim, price: r.price, base: r.base, adjustment: r.adjustment, make: topMake(ev.makes[i]), cars: ev.counts[i], ...(admin ? { id: r.id, manual: !!r.manual, edited: !!r.edited, orig_price: r.orig_price || '', by: r.by || '' } : {}) })),
     fees: (sheet && sheet.fees) || [],
     lienholders: (sheet && sheet.lienholders) || [],
-    window_sticker_url: (sheet && sheet.window_sticker_url) || '',
-    show_invoice_to_brokers: !(sheet && sheet.show_invoice_to_brokers === false)
+    show_cost_to_brokers: !(sheet && sheet.show_cost_to_brokers === false)
   }
 }
 const PRICING_CARS = 'vin,stock_num,year_make_model,model_number,trim,invoice_price,msrp,hidden'
@@ -297,6 +295,7 @@ export default async function handler(req, res) {
         if (!isAdmin) { const taken = await takenVins(); cars = cars.filter(c => !taken.has(c.vin)) }
         const ev = evaluate(sheet ? sheet.rules : [], cars)
         const out = viewOf(sheet, ev, isAdmin)
+        if (!isAdmin && sheet && sheet.show_cost_to_brokers === false) { out.rules = []; out.costs_hidden = true; if (out.sheet) out.sheet.count = 0 }   // no price rows leave the server while Your Cost is switched off
         if (isAdmin) out.admin = { stats: ev.stats, unpriced: ev.groups.slice(0, 100), by: (sheet && sheet.by) || null }
         return ok(res, out)
       }
@@ -313,8 +312,7 @@ export default async function handler(req, res) {
         const label = clip(body.label, 60) || c.label || new Date().toLocaleString('en-US', { month: 'long', year: 'numeric' })
         const next = {
           title: c.title || (before && before.title) || '', label, uploaded_at: new Date().toISOString(), by: me ? me.name : null,
-          show_invoice_to_brokers: before ? before.show_invoice_to_brokers !== false : true,
-          window_sticker_url: c.window_sticker_url || (before && before.window_sticker_url) || '',
+          show_cost_to_brokers: before ? before.show_cost_to_brokers !== false : true,
           rules: withIds(allRules), fees: keptFees ? before.fees : c.fees, lienholders: keptLien ? before.lienholders : c.lienholders
         }
         const out = { ...viewOf(next, ev, true), label, rules_ok: c.rules.length, total: c.total, skipped: c.skipped.slice(0, 20), skipped_total: c.skipped.length, stats: ev.stats, sample: ev.sample, unpriced: ev.groups.slice(0, 100), kept_fees: keptFees, kept_lienholders: keptLien, unused_rules: ev.counts.filter(n => n === 0).length, kept_manual: keepManual.length }
@@ -359,11 +357,10 @@ export default async function handler(req, res) {
         const cur = (await readPricing(true)) || { rules: [] }
         const next = { ...cur }
         let touched = false
-        if (body.show_invoice_to_brokers !== undefined) { if (typeof body.show_invoice_to_brokers !== 'boolean') return err(res, 'Choose on or off'); next.show_invoice_to_brokers = body.show_invoice_to_brokers; touched = true }
-        if (body.window_sticker_url !== undefined) { const u = clip(body.window_sticker_url, 500); if (u && !/^https?:\/\//i.test(u)) return err(res, 'The link must start with http:// or https://'); next.window_sticker_url = u; touched = true }
+        if (body.show_cost_to_brokers !== undefined) { if (typeof body.show_cost_to_brokers !== 'boolean') return err(res, 'Choose on or off'); next.show_cost_to_brokers = body.show_cost_to_brokers; touched = true }
         if (!touched) return err(res, 'Nothing to change')
         await writePricing(next)
-        return ok(res, { show_invoice_to_brokers: next.show_invoice_to_brokers !== false, window_sticker_url: next.window_sticker_url || '' })
+        return ok(res, { show_cost_to_brokers: next.show_cost_to_brokers !== false })
       }
       if (req.method === 'POST' && action === 'pricing_clear') {
         await supabase.storage.from(META_BUCKET).remove([PRICING_PATH])
@@ -395,7 +392,7 @@ export default async function handler(req, res) {
     const comp = pricing ? pricing.rules.map(compileRule) : []
     let seeCost = false
     if (session.role === 'admin') { const { data: me } = await supabase.from('admins').select('role').eq('id', session.user_id).single(); seeCost = !(me && me.role === 'fleet_manager') }
-    const showInv = !(pricing && pricing.show_invoice_to_brokers === false)
+    const showCost = !(pricing && pricing.show_cost_to_brokers === false)   // the invoice itself is always shown to brokers
     const shape = v => {
       const { invoice_price, ...rest } = v
       const inv = parseMoney(invoice_price)
@@ -405,7 +402,7 @@ export default async function handler(req, res) {
       const adj = rule && b != null ? rule.adjustment : null
       const your_cost = adj != null ? round2(b + adj) : null
       if (session.role === 'admin') return seeCost ? { ...rest, invoice_price, invoice: inv, price_adj: adj, price_rule: rule ? ruleLabel(rule) : null, no_price_row: comp.length > 0 && hit == null, your_cost } : rest
-      return { ...rest, your_cost, ...(showInv && inv != null ? { invoice: inv } : {}) }
+      return { ...rest, ...(showCost ? { your_cost } : {}), ...(inv != null ? { invoice: inv } : {}) }
     }
     return ok(res, (session.role === 'admin' ? flagged : flagged.filter(v => !v.unavailable && !v.hidden)).map(shape))
   }
