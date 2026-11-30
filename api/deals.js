@@ -6,7 +6,12 @@ import { brokerCanSee, brokerRecipients, filterBrokerDeals } from './_team.js'
 import { computePayout, buildStats } from './_payout.js'
 import { buildPulse } from './_pulse.js'
 import { addCarToBoard, buildCardTitle } from './_porter.js'
-import { brokerChargebacks } from './_accounting.js'
+import { brokerChargebacks, dealChargebacks } from './_accounting.js'
+import { getDmsMap, getDms, saveDms, checkDms, cleanDms, DmsError } from './_dms.js'
+
+// DMS Deal #s live in one small file; a problem reading it never stops the deal list from loading
+async function dmsNumbers() { try { return await getDmsMap() } catch (e) { console.error('dms numbers:', e && e.message); return {} } }
+async function staffName(session) { const { data } = await supabase.from('admins').select('name').eq('id', session.user_id).single(); return (data && data.name) || 'Staff' }
 
 async function getBrokerMap() {
   const { data } = await supabase.from('brokers').select('id, company_name, broker_code, contact_name, email')
@@ -76,8 +81,22 @@ export default async function handler(req, res) {
         const s = `%${req.query.search}%`
         query = query.or(`customer_name.ilike.${s},deal_number.ilike.${s},vehicle_desc.ilike.${s},stock_num.ilike.${s}`)
       }
-      const { data, error } = await query
+      const { data: data0, error } = await query
       if (error) return err(res, error.message, 500)
+      const dmsMap = await dmsNumbers()
+      let data = data0
+      // searching finds a deal by its DMS Deal # too
+      const sq = String(req.query.search || '').trim().toLowerCase()
+      if (sq) {
+        const nums = Object.keys(dmsMap).filter(n => String(dmsMap[n]).toLowerCase().indexOf(sq) >= 0 && !data0.some(d => d.deal_number === n))
+        if (nums.length) {
+          let q2 = supabase.from('deals').select('*').in('deal_number', nums)
+          if (req.query.status && req.query.status !== 'All') q2 = q2.eq('status', req.query.status)
+          if (req.query.broker_id && req.query.broker_id !== 'All') q2 = q2.eq('broker_id', req.query.broker_id)
+          const { data: more } = await q2
+          if (more && more.length) data = data0.concat(more).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+        }
+      }
       const brokerMap = await getBrokerMap()
       const adminMap = await getAdminMap()
       // Whose deals to show. The server works out who me is from the login, so it can never be out of date.
@@ -90,7 +109,7 @@ export default async function handler(req, res) {
         const b = brokerMap[d.broker_id] || {}
         return { ...d, assigned_to_name: (adminMap[d.assigned_to] || {}).name || null, broker_name: b.company_name, broker_code: b.broker_code, broker_contact: b.contact_name, broker_email: b.email }
       })
-      return ok(res, await withDocSummary(flat))
+      return ok(res, await withDocSummary(flat.map(d => ({ ...d, dms_deal_number: dmsMap[d.deal_number] || null }))))
     } else {
       let query = supabase.from('deals').select('*').eq('broker_id', session.user_id).order('created_at', { ascending: false })
       if (req.query.status && req.query.status !== 'All') query = query.eq('status', req.query.status)
@@ -117,6 +136,17 @@ export default async function handler(req, res) {
     const { data: events, error: evErr } = await supabase.from('deal_events').select('*').eq('deal_id', evDeal.id).order('created_at', { ascending: false }).limit(300)
     if (evErr) return err(res, String(evErr.message).includes('deal_events') ? 'The activity log needs a one-time database update first.' : evErr.message, 500)
     return ok(res, events || [])
+  }
+
+  // GET the chargebacks on one deal: staff (fleet managers too) may look at any deal, a broker only its own
+  if (req.method === 'GET' && action === 'chargebacks') {
+    const session = await requireAny(req, res)
+    if (!session) return
+    if (session.role !== 'admin' && session.role !== 'broker') return err(res, 'Forbidden', 403)
+    const { data: cbDeal } = await supabase.from('deals').select('*').eq('deal_number', req.query.deal_number).single()
+    if (!cbDeal) return err(res, 'Deal not found', 404)
+    if (session.role === 'broker' && !brokerCanSee(session, cbDeal)) return err(res, 'Forbidden', 403)
+    try { return ok(res, await dealChargebacks(cbDeal.deal_number)) } catch (e) { console.error('chargebacks for deal:', e && e.message); return ok(res, { total: 0, open_total: 0, items: [] }) }
   }
 
   // GET credit app data
@@ -344,6 +374,24 @@ export default async function handler(req, res) {
     return ok(res, { ok: true, assigned_to: assignee.id, assigned_to_name: assignee.name, message: changed ? (emailed ? `Assigned to ${assignee.name} — broker notified` : `Assigned to ${assignee.name}`) : `Already assigned to ${assignee.name}` })
   }
 
+  // PUT: set or change a deal's DMS Deal # (staff)
+  if (req.method === 'PUT' && action === 'dms') {
+    const session = await requireAdmin(req, res)
+    if (!session) return
+    const { data: dmsDeal } = await supabase.from('deals').select('*').eq('deal_number', body.deal_number).single()
+    if (!dmsDeal) return err(res, 'Deal not found', 404)
+    const raw = cleanDms(body.dms_deal_number)
+    if (!raw && dmsDeal.status === 'Completed') return err(res, 'A completed deal has to keep its DMS Deal #. Enter the right number instead.')
+    let value = ''
+    if (raw) { const chk = checkDms(raw); if (chk.error) return err(res, chk.error); value = chk.value }
+    let before = ''
+    try { before = await getDms(dmsDeal.deal_number, true) } catch (e) { console.error('dms check:', e && e.message); return err(res, 'Could not check the DMS Deal # just now. Please try again.', 503) }
+    if (before === value) return ok(res, { ok: true, dms_deal_number: value || null })
+    try { await saveDms(dmsDeal.deal_number, value, await staffName(session)) } catch (e) { return err(res, e instanceof DmsError ? e.message : 'Could not save the DMS Deal #. Please try again.', e instanceof DmsError ? e.status : 500) }
+    await logEvent({ dealId: dmsDeal.id, role: 'admin', userId: session.user_id, action: 'dms_number', detail: value ? 'DMS Deal # ' + (before ? before + ' -> ' : '') + value : 'DMS Deal # removed (was ' + before + ')' })
+    return ok(res, { ok: true, dms_deal_number: value || null })
+  }
+
   // PUT: update deal status
   if (req.method === 'PUT' && action === 'status') {
     const session = await requireAdmin(req, res)
@@ -362,6 +410,17 @@ export default async function handler(req, res) {
       if (p.error) return err(res, p.error)
       payoutFields = p.fields
     }
+    // Closing a deal also needs its DMS Deal # (typed on the close screen, or already on the deal)
+    let dmsToSave = null
+    if (status === 'Completed' && deal.status !== 'Completed') {
+      let have = ''
+      try { have = await getDms(deal.deal_number, true) } catch (e) { console.error('dms check:', e && e.message); return err(res, 'Could not check the DMS Deal # just now. Please try again.', 503) }
+      const typed = cleanDms(body.dms_deal_number)
+      if (!typed && !have) return err(res, 'Enter the DMS Deal # before closing this deal.')
+      const chk = checkDms(typed || have)
+      if (chk.error) return err(res, chk.error)
+      if (chk.value !== have) dmsToSave = chk.value
+    }
     const updates = {}
     if (status) {
       updates.status = status
@@ -373,6 +432,10 @@ export default async function handler(req, res) {
     if (vehicle_available !== undefined) {
       updates.vehicle_available = vehicle_available
       if (vehicle_available) updates.vehicle_available_at = new Date().toISOString()
+    }
+    if (dmsToSave) {
+      try { await saveDms(deal.deal_number, dmsToSave, await staffName(session)) } catch (e) { return err(res, e instanceof DmsError ? e.message : 'Could not save the DMS Deal #. Please try again.', e instanceof DmsError ? e.status : 500) }
+      await logEvent({ dealId: deal.id, role: 'admin', userId: session.user_id, action: 'dms_number', detail: 'DMS Deal # ' + dmsToSave })
     }
     const { error: upErr } = await supabase.from('deals').update(updates).eq('deal_number', deal_number)
     if (upErr) return err(res, /bird_dog|short_cod|check_amount/.test(upErr.message) ? 'Recording the payout needs a one-time database update first.' : /status_check|check constraint/i.test(upErr.message) ? 'The new statuses need a one-time database update first.' : upErr.message, 500)
@@ -420,7 +483,7 @@ export default async function handler(req, res) {
         if (availErr) console.error('[available] could not post the message:', availErr.message)
       }
     }
-    return ok(res, { ok: true, deal: updates, car, notified })
+    return ok(res, { ok: true, deal: dmsToSave ? { ...updates, dms_deal_number: dmsToSave } : updates, car, notified })
   }
 
   // ---- the invoice for a car: attached by the office, downloaded by the broker once the car is marked available ----

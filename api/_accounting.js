@@ -3,6 +3,7 @@ import supabase from './_db.js'
 import { ok, err, getToken, generateToken } from './_helpers.js'
 import { toCents } from './_payout.js'
 import { logEvent } from './_audit.js'
+import { getDmsMap } from './_dms.js'
 
 // ============================================================================
 // Accounting: the checks owed to brokers, marking them paid (check cut / Zelle sent), and chargebacks.
@@ -95,7 +96,7 @@ async function whoIs(req, res) {
   const { data: s } = await supabase.from('sessions').select('*').eq('token', token).eq('role', 'admin').gt('expires_at', new Date().toISOString()).single()
   if (!s) { err(res, 'Session expired', 401); return null }
   const { data: me } = await supabase.from('admins').select('role,name').eq('id', s.user_id).single()
-  if (me && me.role === 'fleet_manager') { err(res, 'Accounting is only available to full admins.', 403); return null }
+  if (me && me.role === 'fleet_manager') return { kind: 'fleet', id: s.user_id, name: (me && me.name) || 'Fleet manager', isAdmin: false }
   return { kind: 'admin', id: s.user_id, name: (me && me.name) || 'Admin', isAdmin: true }
 }
 const needAdmin = who => { if (!who.isAdmin) throw new Bad('Only admins can do that.', 403) }
@@ -111,7 +112,9 @@ async function gather() {
   const PM = (await readJson('payments.json', { items: [] })).items
   const used = {}
   for (const p of PM) if (!p.voided) for (const a of p.chargebacks_applied || []) used[a.id] = (used[a.id] || 0) + C(a.amount)
-  return { deals: d.data || [], bmap, CB, PM, used }
+  let dms = {}
+  try { dms = await getDmsMap() } catch (e) { console.error('dms numbers:', e && e.message) }
+  return { deals: (d.data || []).map(r => ({ ...r, dms_deal_number: dms[r.deal_number] || null })), bmap, CB, PM, used }
 }
 const isOutstanding = r => r.status === 'Completed' && r.check_amount !== null && r.check_amount !== undefined && r.check_amount !== '' && !r.check_paid_at
 function openFor(CB, used, brokerId) {
@@ -139,7 +142,7 @@ function groupFor(id, bmap, rows, CB, used) {
   for (const r of rows) {
     const amt = C(r.check_amount)
     g.gross_c += amt
-    g.deals.push({ deal_number: r.deal_number, customer_name: r.customer_name || '', vehicle_desc: r.vehicle_desc || '', stock_num: r.stock_num || '', sold_date: r.sold_date || null, amount: D(amt), days: days(r.sold_date) })
+    g.deals.push({ deal_number: r.deal_number, customer_name: r.customer_name || '', vehicle_desc: r.vehicle_desc || '', stock_num: r.stock_num || '', dms: r.dms_deal_number || '', sold_date: r.sold_date || null, amount: D(amt), days: days(r.sold_date) })
   }
   for (const c of CB) if (!c.voided && Number(c.broker_id) === Number(id)) {
     const rem = C(c.amount) - (used[c.id] || 0)
@@ -192,10 +195,12 @@ async function listChargebacks(who) {
   const PM = (await readJson('payments.json', { items: [] })).items
   const used = {}
   for (const p of PM) if (!p.voided) for (const a of p.chargebacks_applied || []) used[a.id] = (used[a.id] || 0) + C(a.amount)
+  const nums = [...new Set(CB.map(c => c.deal_number).filter(Boolean))], info = {}
+  if (nums.length) { const { data } = await supabase.from('deals').select('*').in('deal_number', nums); for (const r of data || []) info[r.deal_number] = r }
   return { items: CB.slice().sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).map(c => {
-    const applied = used[c.id] || 0, rem = C(c.amount) - applied
+    const applied = used[c.id] || 0, rem = C(c.amount) - applied, dl = (c.deal_number && info[c.deal_number]) || {}
     const status = c.voided ? 'voided' : rem <= 0 ? 'applied' : applied > 0 ? 'partial' : 'open'
-    return { ...c, applied: D(applied), remaining: c.voided ? 0 : D(Math.max(0, rem)), status, can_void: !!who.isAdmin && !c.voided && applied === 0 }
+    return { ...c, note: c.note || '', customer_name: dl.customer_name || '', vehicle_desc: dl.vehicle_desc || '', applied: D(applied), remaining: c.voided ? 0 : D(Math.max(0, rem)), status, can_void: !!who.isAdmin && !c.voided && applied === 0 }
   }) }
 }
 
@@ -225,7 +230,7 @@ async function brokerProfile(who, brokerId, monthParam) {
   const cur = new Date().toISOString().slice(0, 7)
   const key = monthOk(monthParam) || (months.some(m => m.month === cur) ? cur : (months[0] ? months[0].month : cur))
   const inM = x => String(x || '').slice(0, 7) === key
-  const row = r => { const p = payOf[r.deal_number]; return { deal_number: r.deal_number, customer_name: r.customer_name || '', vehicle_desc: r.vehicle_desc || '', sold_date: r.sold_date || null, amount: D(C(r.check_amount)), paid: !!r.check_paid_at, paid_at: r.check_paid_at || null, method: r.check_paid_at ? (p ? p.method : (r.check_ref ? 'check' : 'other')) : null, days: r.check_paid_at ? null : days(r.sold_date) } }
+  const row = r => { const p = payOf[r.deal_number]; return { deal_number: r.deal_number, dms: r.dms_deal_number || '', customer_name: r.customer_name || '', vehicle_desc: r.vehicle_desc || '', sold_date: r.sold_date || null, amount: D(C(r.check_amount)), paid: !!r.check_paid_at, paid_at: r.check_paid_at || null, method: r.check_paid_at ? (p ? p.method : (r.check_ref ? 'check' : 'other')) : null, days: r.check_paid_at ? null : days(r.sold_date) } }
   const mm = months.find(m => m.month === key) || { earned: 0, earned_count: 0, paid: 0, paid_count: 0, chargebacks_added: 0, chargebacks_deducted: 0, owed: 0 }
   const newest = (a, b) => String(b.at || b.created_at).localeCompare(String(a.at || a.created_at))
   const month = {
@@ -234,7 +239,7 @@ async function brokerProfile(who, brokerId, monthParam) {
     sold: mine.filter(r => inM(r.sold_date)).sort((a, b) => String(a.sold_date).localeCompare(String(b.sold_date)) || String(a.deal_number).localeCompare(String(b.deal_number))).map(row),
     paid_deals: mine.filter(r => inM(r.check_paid_at)).sort((a, b) => String(a.check_paid_at).localeCompare(String(b.check_paid_at))).map(row),
     payments: pms.filter(p => inM(p.at)).sort(newest).map(p => payView(p, who)),
-    chargebacks_added_list: mineCB.filter(c => inM(c.created_at)).sort(newest).map(c => ({ id: c.id, description: c.description, amount: c.amount, deal_number: c.deal_number || null, created_at: c.created_at })),
+    chargebacks_added_list: mineCB.filter(c => inM(c.created_at)).sort(newest).map(c => ({ id: c.id, description: c.description, note: c.note || '', amount: c.amount, deal_number: c.deal_number || null, created_at: c.created_at })),
     chargebacks_deducted_list: live.filter(p => inM(p.at)).flatMap(p => (p.chargebacks_applied || []).map(a => ({ id: a.id, description: a.description, amount: a.amount, at: p.at, method: p.method })))
   }
   const sum = f => mine.reduce((t, r) => t + f(r), 0)
@@ -328,13 +333,13 @@ async function addChargeback(who, b) {
   if (cents === null || cents <= 0 || cents > 100000000) throw new Bad('Enter the chargeback amount (more than $0).')
   const description = clean(b.description, 120)
   if (description.length < 2) throw new Bad('Add a description for the chargeback.')
-  const deal_number = clean(b.deal_number, 30) || null
-  if (deal_number) {
-    const { data: dl } = await supabase.from('deals').select('*').eq('deal_number', deal_number).single()
-    if (!dl) throw new Bad('Deal ' + deal_number + ' was not found.')
-    if (Number(dl.broker_id) !== brokerId) throw new Bad('Deal ' + deal_number + ' belongs to a different broker.')
-  }
-  const rec = { id: newId('CB'), broker_id: brokerId, broker_name: br.company_name || br.name || ('Broker ' + brokerId), amount: D(cents), description, deal_number, created_at: new Date().toISOString(), created_by: byWho(who), voided: false }
+  const deal_number = clean(b.deal_number, 30)
+  if (!deal_number) throw new Bad('Choose the deal this chargeback is for.')
+  const { data: dl } = await supabase.from('deals').select('*').eq('deal_number', deal_number).single()
+  if (!dl) throw new Bad('Deal ' + deal_number + ' was not found.')
+  if (Number(dl.broker_id) !== brokerId) throw new Bad('Deal ' + deal_number + ' belongs to a different broker.')
+  const note = clean(b.note, 300)
+  const rec = { id: newId('CB'), broker_id: brokerId, broker_name: br.company_name || br.name || ('Broker ' + brokerId), amount: D(cents), description, note, deal_number, created_at: new Date().toISOString(), created_by: byWho(who), voided: false }
   await update('chargebacks.json', { items: [] }, CB => { CB.items.push(rec) })
   return rec
 }
@@ -435,16 +440,52 @@ export async function revokeAccountingSession(token) {
   } catch (e) { /* signing out never fails because of this */ }
 }
 
+// ---------------------------------------------------------------- the deals a chargeback can be for
+async function brokerDeals(who, brokerId) {
+  const id = Number(brokerId)
+  if (!id) throw new Bad('Choose a broker.')
+  const { data } = await supabase.from('deals').select('*').eq('broker_id', id)
+  let dmsMap = {}
+  try { dmsMap = await getDmsMap() } catch (e) { console.error('dms numbers:', e && e.message) }
+  const key = r => String(r.sold_date || r.created_at || '')
+  const rows = (data || []).filter(r => r.deal_number).sort((a, b) => key(b).localeCompare(key(a)) || String(b.deal_number).localeCompare(String(a.deal_number))).slice(0, 500)
+  return { items: rows.map(r => ({ deal_number: r.deal_number, customer_name: r.customer_name || '', vehicle_desc: r.vehicle_desc || '', stock_num: r.stock_num || '', dms: dmsMap[r.deal_number] || '', status: r.status || '', sold_date: r.sold_date || null })) }
+}
+// What the deal window shows: every chargeback on one deal. The caller checks who may look at the deal.
+export async function dealChargebacks(dealNumber) {
+  const dn = String(dealNumber || '')
+  const none = { total: 0, open_total: 0, items: [] }
+  if (!dn) return none
+  const CB = (await readJson('chargebacks.json', { items: [] })).items.filter(c => !c.voided && c.deal_number === dn)
+  if (!CB.length) return none
+  const PM = (await readJson('payments.json', { items: [] })).items
+  const used = {}, took = {}
+  for (const p of PM) if (!p.voided) for (const a of p.chargebacks_applied || []) {
+    used[a.id] = (used[a.id] || 0) + C(a.amount)
+    took[a.id] = (took[a.id] || []).concat([{ at: p.at, method: p.method, amount: D(C(a.amount)) }])
+  }
+  let all = 0, open = 0
+  const items = CB.slice().sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).map(c => {
+    const amt = C(c.amount), applied = Math.min(amt, used[c.id] || 0), rem = amt - applied
+    all += amt; open += rem
+    return { id: c.id, created_at: c.created_at, deal_number: c.deal_number, description: c.description, note: c.note || '', amount: D(amt), remaining: D(rem), status: rem <= 0 ? 'applied' : applied > 0 ? 'partial' : 'open', deducted: (took[c.id] || []).sort((a, b) => String(a.at).localeCompare(String(b.at))) }
+  })
+  return { total: D(all), open_total: D(open), items }
+}
+
 // ---------------------------------------------------------------- the routes
 export async function handleAccounting(req, res, action) {
   const who = await whoIs(req, res)
   if (!who) return
+  // fleet managers may look at chargebacks (and nothing else in Accounting)
+  if (who.kind === 'fleet' && !(req.method === 'GET' && action === 'acct_chargebacks')) return err(res, 'Fleet managers can view chargebacks only.', 403)
   const body = req.body || {}
   const m = req.method
   try {
     if (m === 'GET' && action === 'acct_summary') return ok(res, await summary(who, rangeOpts(req.query || {})))
     if (m === 'GET' && action === 'acct_broker') return ok(res, await brokerProfile(who, (req.query || {}).broker_id, (req.query || {}).month))
     if (m === 'GET' && action === 'acct_chargebacks') return ok(res, await listChargebacks(who))
+    if (m === 'GET' && action === 'acct_broker_deals') return ok(res, await brokerDeals(who, (req.query || {}).broker_id))
     if (m === 'GET' && action === 'acct_payments') return ok(res, await listPayments(who))
     if (m === 'GET' && action === 'acct_users') return ok(res, await listUsers(who))
     if (m === 'POST' && action === 'acct_pay') return ok(res, await pay(who, body))
@@ -486,7 +527,7 @@ export async function brokerChargebacks(brokerId) {
     const amt = C(c.amount), applied = Math.min(amt, used[c.id] || 0), rem = amt - applied
     all_c += amt; done_c += applied; open_c += rem; if (rem > 0) open_n++
     const d = c.deal_number ? info[c.deal_number] : null
-    return { id: c.id, created_at: c.created_at, deal_number: c.deal_number || null, customer_name: (d && d.customer_name) || '', vehicle_desc: (d && d.vehicle_desc) || '', description: c.description, amount: D(amt), remaining: D(rem), status: rem <= 0 ? 'applied' : applied > 0 ? 'partial' : 'open', deducted: (took[c.id] || []).sort((a, b) => String(a.at).localeCompare(String(b.at))) }
+    return { id: c.id, created_at: c.created_at, deal_number: c.deal_number || null, customer_name: (d && d.customer_name) || '', vehicle_desc: (d && d.vehicle_desc) || '', description: c.description, note: c.note || '', amount: D(amt), remaining: D(rem), status: rem <= 0 ? 'applied' : applied > 0 ? 'partial' : 'open', deducted: (took[c.id] || []).sort((a, b) => String(a.at).localeCompare(String(b.at))) }
   })
   return { open_total: D(open_c), open_count: open_n, deducted_total: D(done_c), total: D(all_c), count_all: items.length, items }
 }
