@@ -1322,7 +1322,7 @@ function BrokerPortal({broker,onLogout,initialDeals}){
       <div style={{display:"flex",alignItems:"center",gap:16,padding:"16px 0"}}><BrooklynMark height={40}/><div><div style={{marginBottom:3}}><BrooklynWordmark height={14}/></div><div style={{color:"#93C5FD",fontSize:12}}>Broker Portal</div></div></div>
       <div style={{display:"flex",alignItems:"center",gap:12}}><button onClick={()=>setSP(true)} style={{background:"none",border:"none",cursor:"pointer",textAlign:"right"}}><div style={{color:"#fff",fontWeight:600,fontSize:14}}>{broker.company_name}</div><div style={{color:"#93C5FD",fontSize:12}}>{broker.user_name&&broker.user_role!=="owner"?broker.user_name+" · "+(broker.user_role==="admin"?"Admin":"Sales"):broker.broker_code+" · "+broker.username}</div></button><InstallApp/><ThemeToggle/><Btn variant="outline" size="sm" onClick={onLogout} style={{borderColor:"#334155",color:"#94A3B8"}}>Sign Out</Btn></div>
     </div>
-    <div className="app-tabs" style={{background:"#fff",borderBottom:"1px solid #E5E7EB",padding:"0 24px",display:"flex",gap:8}}>{TAB("inventory","🔍 Browse Inventory")}{TAB("mydeals",dealsReady?`📋 My Deals (${deals.length})`:"📋 My Deals")}{TAB("earnings","💰 Earnings")}{canManage&&TAB("team","👥 Team")}</div>
+    <div className="app-tabs" style={{background:"#fff",borderBottom:"1px solid #E5E7EB",padding:"0 24px",display:"flex",gap:8}}>{TAB("inventory","🔍 Browse Inventory")}{TAB("pricing","💲 Pricing")}{TAB("mydeals",dealsReady?`📋 My Deals (${deals.length})`:"📋 My Deals")}{TAB("earnings","💰 Earnings")}{canManage&&TAB("team","👥 Team")}</div>
     <div className="app-main" style={{maxWidth:tab==="inventory"?1560:1200,margin:"0 auto",padding:"24px 16px"}}>
       {tab==="inventory"&&<><InventoryRefreshed/><div className="inv-layout"><aside className={"inv-side"+(showSide?" open":"")}>
           <div className="inv-side-head"><span style={{fontSize:18,fontWeight:800}}>Filters</span><button type="button" onClick={()=>setShowSide(false)} aria-label="Close filters" style={{border:"none",background:"#F3F4F6",borderRadius:8,width:36,height:36,fontSize:16,cursor:"pointer"}}>✕</button></div>
@@ -1355,12 +1355,14 @@ function BrokerPortal({broker,onLogout,initialDeals}){
               <div><span style={{fontSize:11,color:"#9CA3AF",display:"block"}}>EXTERIOR</span><span style={{fontSize:12}}>{v.exterior_color}</span></div>
               <div><span style={{fontSize:11,color:"#9CA3AF",display:"block"}}>AGE (DAYS)</span><span style={{fontSize:13,fontWeight:600,color:v.age_days>60?"#EF4444":"#374151"}}>{v.age_days}</span></div>
             </div>
+            {v.your_cost!=null&&<div style={{marginTop:12,paddingTop:10,borderTop:"1px solid #F3F4F6"}}>{v.invoice!=null&&<div style={{display:"flex",justifyContent:"space-between",fontSize:12,color:"#6B7280",marginBottom:4}}><span>Invoice</span><span>{costFmt(v.invoice)}</span></div>}<div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline"}}><span style={{fontSize:11,fontWeight:800,letterSpacing:"0.08em",color:"#374151"}}>YOUR COST</span><span style={{fontSize:20,fontWeight:800,color:"#0F172A"}}>{costFmt(v.your_cost)}</span></div></div>}
             {sel===v.vin&&<div style={{marginTop:14,paddingTop:14,borderTop:"1px solid #E5E7EB"}}><Btn style={{width:"100%"}} onClick={e=>{e.stopPropagation();setShowReq(true);}}>Request This Vehicle →</Btn></div>}
             {requested&&<div style={{marginTop:10,padding:"8px 12px",background:"#FFFBEB",borderRadius:8,fontSize:12,color:"#92400E"}}>✓ Already requested — view in My Deals</div>}{v.select_inventory&&<div style={{display:"flex",justifyContent:"flex-end",marginTop:10}}><SelectStar/></div>}
           </div>;})}
           {filteredInv.length===0&&<div style={{gridColumn:"1/-1",textAlign:"center",padding:60,color:"#9CA3AF",background:"#fff",borderRadius:12}}><div style={{fontSize:40}}>🔍</div><p>No vehicles match your filters.</p></div>}
         </div></div></div>
       </>}
+      {tab==="pricing"&&<PricingTab/>}
       {tab==="earnings"&&<><div style={{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:12,margin:"0 0 16px"}}><h2 style={{margin:0,fontSize:20,fontWeight:700}}>Earnings</h2>{ownerSelect}</div><StatsLoader owner={canManage?ownerView:"all"}/></>}
       
 {tab==="team"&&canManage&&<TeamPanel broker={broker} onChanged={refreshTeam}/>}
@@ -1419,7 +1421,7 @@ function AdminPortal({user,onLogout}){
   async function assignDeal(dn,assigneeId){const cur=selDeal&&selDeal.deal_number===dn?selDeal:null;const tid=assigneeId==='me'?user.id:assigneeId;if(cur&&cur.assigned_to&&(!tid||String(cur.assigned_to)!==String(tid))){askReassign(dn,assigneeId,cur.assigned_to_name);return;}await doAssign(dn,assigneeId);}
   async function confirmReassign(){if(!reassign)return;setRsBusy(true);const okd=await doAssign(reassign.dn,reassign.assigneeId,{confirm_reassign:true,notify_broker:rsNotify,message:rsNotify?rsMsg.trim():''});setRsBusy(false);if(okd)setReassign(null);}
   async function toggleAvailable(dn,curr){try{await apiFetch("deals?action=status",{method:"PUT",body:{deal_number:dn,vehicle_available:!curr}});setDeals(p=>p.map(d=>d.deal_number===dn?{...d,vehicle_available:!curr,vehicle_available_at:!curr?new Date().toISOString():null}:d));if(selDeal?.deal_number===dn)setSelDeal(p=>({...p,vehicle_available:!curr}));t2(!curr?"Vehicle marked available — broker notified!":"Availability removed");}catch(e){t2(e.message,"error");}}
-  function parseCSV(text){const rows=[];const lines=text.split(/\r?\n/);function parseLine(line){const result=[];let cur="",inQ=false;for(let i=0;i<line.length;i++){const ch=line[i];if(ch==='"'){if(inQ&&line[i+1]==='"'){cur+='"';i++;}else{inQ=!inQ;}}else if(ch===","&&!inQ){result.push(cur.trim());cur="";}else{cur+=ch;}}result.push(cur.trim());return result;}const headers=parseLine(lines[0]);for(let i=1;i<lines.length;i++){if(!lines[i].trim())continue;const vals=parseLine(lines[i]);if(vals.length<2)continue;const obj={};headers.forEach((h,j)=>{obj[h]=vals[j]||"";});rows.push(obj);}return{headers,rows};}
+  function parseCSV(text){return parseTable(text);}
   function handleCSV(e){const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=ev=>{const{headers,rows}=parseCSV(ev.target.result);setCSV({headers,rows,fileName:f.name});};r.readAsText(f);}
   async function confirmImport(){setL(true);try{const r=await apiFetch("inventory",{method:"POST",body:{rows:csv.rows}});setCSV(null);t2(`✓ ${r.inserted} vehicles imported${r.select_count?' · '+r.select_count+' Select':''}${r.flags_saved===false?'. Select stars and hiding need the one-time database update.':''}`);loadInv();window.dispatchEvent(new CustomEvent('inventory-refreshed'));}catch(e){t2(e.message,"error");}finally{setL(false);}}
   async function addBroker(){if(!nb.company_name)return;setL(true);try{const r=await apiFetch("brokers",{method:"POST",body:nb});t2(`${r.company_name} added — Login: ${r.username} / ${r.default_pass}`);setNB({company_name:"",contact_name:"",email:"",phone:"",username:"",password:""});setSAB(false);loadBrokers();}catch(e){t2(e.message,"error");}finally{setL(false);}}
@@ -1432,7 +1434,7 @@ function AdminPortal({user,onLogout}){
       <div style={{display:"flex",alignItems:"center",gap:16,padding:"16px 0"}}><BrooklynMark height={42}/><div><div style={{marginBottom:3}}><BrooklynWordmark height={15}/></div><div style={{color:"#93C5FD",fontSize:12,letterSpacing:"0.05em"}}>ADMIN PORTAL</div></div></div>
       <div style={{display:"flex",alignItems:"center",gap:12}}><NotificationsBell onOpenDeal={(d,t)=>{setSelTab(({new_request:"status",credit_app:"credit",assigned:"assignment",reassigned:"assignment",docs_uploaded:"docs",docs_complete:"docs",note:"notes",porter_note:"car"})[t]||null);setSelDeal(d);}}/><button onClick={()=>setTab("settings")} style={{background:"none",border:"none",cursor:"pointer",textAlign:"right"}}><div style={{color:"#fff",fontSize:13,fontWeight:600}}>{user.name}{user.adminRole==="fleet_manager"&&<span style={{marginLeft:6,fontSize:10,background:"#FEF3C7",color:"#92400E",padding:"1px 6px",borderRadius:8}}>FLEET MANAGER</span>}</div><div style={{color:"#93C5FD",fontSize:11}}>{user.email}</div></button><InstallApp/><ThemeToggle/><Btn variant="outline" size="sm" onClick={onLogout} style={{borderColor:"#334155",color:"#94A3B8"}}>Sign Out</Btn></div>
     </div>
-    <div className="app-tabs" style={{background:"#fff",borderBottom:"1px solid #E5E7EB",padding:"0 28px",display:"flex",gap:4,overflowX:"auto"}}>{TAB("dashboard","📊 Dashboard")}{TAB("pipeline","🔄 Pipeline")}{TAB("inventory","🚘 Inventory")}{TAB("getready","🧰 Get Ready")}{TAB("brokers","👥 Brokers")}{TAB("settings","⚙️ Settings")}</div>
+    <div className="app-tabs" style={{background:"#fff",borderBottom:"1px solid #E5E7EB",padding:"0 28px",display:"flex",gap:4,overflowX:"auto"}}>{TAB("dashboard","📊 Dashboard")}{TAB("pipeline","🔄 Pipeline")}{TAB("inventory","🚘 Inventory")}{user.adminRole!=="fleet_manager"&&TAB("pricing","💲 Pricing")}{TAB("getready","🧰 Get Ready")}{TAB("brokers","👥 Brokers")}{TAB("settings","⚙️ Settings")}</div>
     <div className="app-main" style={{maxWidth:tab==="getready"?"none":1200,margin:"0 auto",padding:"28px 20px"}}>
       {tab==="dashboard"&&<>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:12,marginBottom:20}}><h2 style={{margin:0,fontSize:22,fontWeight:800}}>Overview</h2>{viewToggle}</div>
@@ -1466,10 +1468,11 @@ function AdminPortal({user,onLogout}){
         {sab&&<Modal title="Add New Broker" onClose={()=>setSAB(false)} wide><div style={{display:"flex",gap:16,flexWrap:"wrap"}}><Inp half label="Company Name" value={nb.company_name} onChange={v=>setNB(p=>({...p,company_name:v}))} required/><Inp half label="Contact" value={nb.contact_name} onChange={v=>setNB(p=>({...p,contact_name:v}))}/><Inp half label="Email" value={nb.email} onChange={v=>setNB(p=>({...p,email:v}))} type="email"/><Inp half label="Phone" value={nb.phone} onChange={v=>setNB(p=>({...p,phone:v}))}/><Inp half label="Username" value={nb.username} onChange={v=>setNB(p=>({...p,username:v}))} hint="Leave blank to auto-generate"/><Inp half label="Temp Password" value={nb.password} onChange={v=>setNB(p=>({...p,password:v}))} type="password" hint="Leave blank → Brooklyn2024!"/></div><div style={{display:"flex",gap:12,justifyContent:"flex-end"}}><Btn variant="outline" onClick={()=>setSAB(false)}>Cancel</Btn><Btn onClick={addBroker} loading={loading} disabled={!nb.company_name}>Add Broker</Btn></div></Modal>}
       </>}
       {tab==="inventory"&&<>
-        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20,flexWrap:"wrap",gap:12}}><div><h2 style={{margin:0,fontSize:22,fontWeight:800}}>Inventory <span style={{fontSize:15,color:"#6B7280",fontWeight:400}}>({inv.filter(v=>!v.hidden).length} vehicles{inv.filter(v=>v.hidden).length>0?' · '+inv.filter(v=>v.hidden).length+' hidden':''})</span></h2><InventoryRefreshed isAdmin/></div><div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}><SelectOnlyToggle on={invSelectOnly} set={setInvSelectOnly} count={inv.filter(v=>(invShowHidden?!!v.hidden:!v.hidden)&&v.select_inventory).length}/><ShowHiddenToggle on={invShowHidden} set={setInvShowHidden} count={inv.filter(v=>v.hidden).length}/><input value={invSearch} onChange={e=>setIS(e.target.value)} placeholder="Search..." style={{padding:"9px 14px",borderRadius:8,border:"1.5px solid #D1D5DB",fontSize:14,outline:"none"}}/><label style={{background:"#1D4ED8",color:"#fff",padding:"10px 18px",borderRadius:8,fontSize:14,fontWeight:700,cursor:"pointer"}}>📂 Upload CSV<input type="file" accept=".csv" style={{display:"none"}} onChange={handleCSV}/></label></div></div>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20,flexWrap:"wrap",gap:12}}><div><h2 style={{margin:0,fontSize:22,fontWeight:800}}>Inventory <span style={{fontSize:15,color:"#6B7280",fontWeight:400}}>({inv.filter(v=>!v.hidden).length} vehicles{inv.filter(v=>v.hidden).length>0?' · '+inv.filter(v=>v.hidden).length+' hidden':''})</span></h2><InventoryRefreshed isAdmin/></div><div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}><SelectOnlyToggle on={invSelectOnly} set={setInvSelectOnly} count={inv.filter(v=>(invShowHidden?!!v.hidden:!v.hidden)&&v.select_inventory).length}/><ShowHiddenToggle on={invShowHidden} set={setInvShowHidden} count={inv.filter(v=>v.hidden).length}/><input value={invSearch} onChange={e=>setIS(e.target.value)} placeholder="Search..." style={{padding:"9px 14px",borderRadius:8,border:"1.5px solid #D1D5DB",fontSize:14,outline:"none"}}/><label style={{background:"#1D4ED8",color:"#fff",padding:"10px 18px",borderRadius:8,fontSize:14,fontWeight:700,cursor:"pointer"}}>📂 Upload file (CSV or TSV)<input type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain" style={{display:"none"}} onChange={handleCSV}/></label></div></div>
         {csv&&<div style={{background:"#ECFDF5",border:"2px solid #10B981",borderRadius:12,padding:20,marginBottom:20}}><div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}><div><div style={{fontWeight:700,color:"#065F46"}}>📄 {csv.fileName}</div><div style={{fontSize:13,color:"#047857"}}>{csv.rows.length} vehicles detected</div></div><div style={{display:"flex",gap:10}}><Btn variant="outline" size="sm" onClick={()=>setCSV(null)}>Cancel</Btn><Btn variant="success" onClick={confirmImport} loading={loading}>✓ Confirm Import</Btn></div></div></div>}
-        <div style={{background:"#fff",borderRadius:14,overflow:"auto",boxShadow:"0 1px 6px rgba(0,0,0,0.07)"}}><table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}><thead style={{background:"#F8FAFC"}}><tr>{["Stock #","VIN","Year/Make/Model","Trim","Status","MSRP","Exterior","Age","Actions"].map(h=><th key={h} style={{textAlign:"left",padding:"12px 14px",fontWeight:700,fontSize:11,textTransform:"uppercase",color:"#6B7280",whiteSpace:"nowrap"}}>{h}</th>)}</tr></thead><tbody>{inv.filter(v=>invMatch(v,invShowHidden,invSelectOnly,invSearch)).map(v=><tr key={v.vin} style={{borderTop:"1px solid #F3F4F6",opacity:v.hidden?0.55:1}}><td style={{padding:"11px 14px",fontWeight:700}}>{v.stock_num}</td><td style={{padding:"11px 14px",fontFamily:"monospace",fontSize:12,color:"#6B7280"}}>{v.vin}</td><td style={{padding:"11px 14px",fontWeight:600}}>{v.year_make_model}{v.select_inventory&&<span style={{marginLeft:8}}><SelectStar/></span>}{v.hidden&&<span style={{marginLeft:8,fontSize:10,fontWeight:800,background:"#E5E7EB",color:"#374151",borderRadius:10,padding:"2px 8px",letterSpacing:"0.05em"}}>HIDDEN</span>}</td><td style={{padding:"11px 14px",color:"#6B7280"}}>{v.trim}</td><td style={{padding:"11px 14px"}}><SBadge status={v.inv_status}/></td><td style={{padding:"11px 14px",fontWeight:600}}>{v.msrp}</td><td style={{padding:"11px 14px",color:"#6B7280"}}>{v.exterior_color}</td><td style={{padding:"11px 14px",fontWeight:700,color:v.age_days>60?"#EF4444":v.age_days>30?"#F59E0B":"#374151"}}>{v.age_days}</td><td style={{padding:"11px 14px"}}><InvActionsCell v={v} onChanged={()=>loadInv(true)}/></td></tr>)}</tbody></table>{inv.filter(v=>invMatch(v,invShowHidden,invSelectOnly,invSearch)).length===0&&<div style={{padding:28,textAlign:"center",color:"#9CA3AF",fontSize:14}}>{invShowHidden?"No hidden cars match.":"No cars match."}</div>}</div>
+        <div style={{background:"#fff",borderRadius:14,overflow:"auto",boxShadow:"0 1px 6px rgba(0,0,0,0.07)"}}><table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}><thead style={{background:"#F8FAFC"}}><tr>{["Stock #","VIN","Year/Make/Model","Trim","Status","MSRP",...(user.adminRole!=="fleet_manager"?["Invoice","Your Cost"]:[]),"Exterior","Age","Actions"].map(h=><th key={h} style={{textAlign:"left",padding:"12px 14px",fontWeight:700,fontSize:11,textTransform:"uppercase",color:"#6B7280",whiteSpace:"nowrap"}}>{h}</th>)}</tr></thead><tbody>{inv.filter(v=>invMatch(v,invShowHidden,invSelectOnly,invSearch)).map(v=><tr key={v.vin} style={{borderTop:"1px solid #F3F4F6",opacity:v.hidden?0.55:1}}><td style={{padding:"11px 14px",fontWeight:700}}>{v.stock_num}</td><td style={{padding:"11px 14px",fontFamily:"monospace",fontSize:12,color:"#6B7280"}}>{v.vin}</td><td style={{padding:"11px 14px",fontWeight:600}}>{v.year_make_model}{v.select_inventory&&<span style={{marginLeft:8}}><SelectStar/></span>}{v.hidden&&<span style={{marginLeft:8,fontSize:10,fontWeight:800,background:"#E5E7EB",color:"#374151",borderRadius:10,padding:"2px 8px",letterSpacing:"0.05em"}}>HIDDEN</span>}</td><td style={{padding:"11px 14px",color:"#6B7280"}}>{v.trim}</td><td style={{padding:"11px 14px"}}><SBadge status={v.inv_status}/></td><td style={{padding:"11px 14px",fontWeight:600}}>{v.msrp}</td>{user.adminRole!=="fleet_manager"&&<><td style={{padding:"11px 14px",color:"#374151"}}>{v.invoice!=null?costFmt(v.invoice):"—"}</td><td style={{padding:"11px 14px",fontWeight:700}}>{v.your_cost!=null?<span>{costFmt(v.your_cost)}<span style={{display:"block",fontSize:11,fontWeight:700,color:v.price_adj>0?"#B45309":v.price_adj<0?"#047857":"#6B7280"}}>{adjFmt(v.price_adj)}</span></span>:<span style={{fontWeight:400,color:"#9CA3AF",fontSize:12}}>{v.no_price_row?"No price row":"—"}</span>}</td></>}<td style={{padding:"11px 14px",color:"#6B7280"}}>{v.exterior_color}</td><td style={{padding:"11px 14px",fontWeight:700,color:v.age_days>60?"#EF4444":v.age_days>30?"#F59E0B":"#374151"}}>{v.age_days}</td><td style={{padding:"11px 14px"}}><InvActionsCell v={v} onChanged={()=>loadInv(true)}/></td></tr>)}</tbody></table>{inv.filter(v=>invMatch(v,invShowHidden,invSelectOnly,invSearch)).length===0&&<div style={{padding:28,textAlign:"center",color:"#9CA3AF",fontSize:14}}>{invShowHidden?"No hidden cars match.":"No cars match."}</div>}</div>
       </>}
+      {tab==="pricing"&&user.adminRole!=="fleet_manager"&&<PricingTab isAdmin/>}
       {tab==="getready"&&<GetReadyAdmin onOpenDeal={dn=>{const d=deals.find(x=>x.deal_number===dn);if(d){setSelTab("car");setSelDeal(d);}else t2("Open that deal from the Pipeline");}}/>}
       {tab==="settings"&&<>
         <h2 style={{margin:"0 0 24px",fontSize:22,fontWeight:800}}>Settings</h2>
@@ -1533,6 +1536,224 @@ function ColourPicker({options,selected,onToggle,onSetMany,onClear}){
         </div>
         <div style={{display:"flex",justifyContent:"space-between",padding:"8px 12px",borderTop:"1px solid #F3F4F6"}}><button type="button" onClick={onClear} disabled={!n} style={{border:"none",background:"none",color:n?"#1D4ED8":"#9CA3AF",fontSize:14,fontWeight:600,cursor:n?"pointer":"default"}}>Clear</button><button type="button" onClick={close} style={{border:"none",background:"none",color:"#1D4ED8",fontSize:14,fontWeight:700,cursor:"pointer"}}>Done</button></div>
       </div></>}
+  </div>;
+}
+
+const costFmt=n=>"$"+Number(n).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
+const adjFmt=n=>{const a=Math.abs(Number(n)||0);const t="$"+a.toLocaleString("en-US",{minimumFractionDigits:0,maximumFractionDigits:2});return n>0?"+"+t:n<0?"−"+t:t;};
+// Reads a CSV, TSV (tab separated) or semicolon file: the separator is worked out from the heading row
+function parseTable(text){
+  const clean=String(text||"").replace(/^\uFEFF/,"");
+  const lines=clean.split(/\r?\n/);
+  const hi=lines.findIndex(l=>l.trim());
+  if(hi<0)return{headers:[],rows:[]};
+  const first=lines[hi];
+  const count=ch=>{let n=0,q=false;for(let i=0;i<first.length;i++){const c=first[i];if(c==='"')q=!q;else if(c===ch&&!q)n++;}return n;};
+  const cand=[["\t",count("\t")],[",",count(",")],[";",count(";")]].sort((a,b)=>b[1]-a[1]);
+  const sep=cand[0][1]>0?cand[0][0]:",";
+  const parseLine=line=>{const out=[];let cur="",inQ=false;for(let i=0;i<line.length;i++){const ch=line[i];if(ch==='"'){if(inQ&&line[i+1]==='"'){cur+='"';i++;}else{inQ=!inQ;}}else if(ch===sep&&!inQ){out.push(cur.trim());cur="";}else{cur+=ch;}}out.push(cur.trim());return out;};
+  const headers=parseLine(first);
+  const rows=[];
+  for(let i=hi+1;i<lines.length;i++){if(!lines[i].trim())continue;const vals=parseLine(lines[i]);if(vals.length<2)continue;const obj={};headers.forEach((h,j)=>{obj[h]=vals[j]||"";});rows.push(obj);}
+  return{headers,rows};
+}
+// ---------- the monthly price list ----------
+// Reads the dealer's price sheet: a title line, a YEAR / MODEL / TRIM / PRICE table, then FEES and the lienholders underneath
+function parseGrid(text){
+  const clean=String(text||"").replace(/^\uFEFF/,"");
+  const lines=clean.split(/\r?\n/);
+  const head=lines.filter(l=>l.trim()).slice(0,8);
+  const count=(ch)=>head.reduce((n,l)=>{let q=false;for(let i=0;i<l.length;i++){const c=l[i];if(c==='"')q=!q;else if(c===ch&&!q)n++;}return n;},0);
+  const cand=[["\t",count("\t")],[",",count(",")],[";",count(";")]].sort((a,b)=>b[1]-a[1]);
+  const sep=cand[0][1]>0?cand[0][0]:",";
+  const parseLine=line=>{const out=[];let cur="",inQ=false;for(let i=0;i<line.length;i++){const ch=line[i];if(ch==='"'){if(inQ&&line[i+1]==='"'){cur+='"';i++;}else{inQ=!inQ;}}else if(ch===sep&&!inQ){out.push(cur.trim());cur="";}else{cur+=ch;}}out.push(cur.trim());return out;};
+  return lines.map(parseLine);
+}
+function parsePriceSheet(text){
+  const grid=parseGrid(text);
+  const cell=(r,i)=>String(r&&r[i]!=null?r[i]:"").trim();
+  const blank=r=>!r||r.every(c=>!String(c||"").trim());
+  const colOf=(r,re)=>r.findIndex(c=>re.test(String(c||"").trim().toLowerCase()));
+  let hi=-1;
+  for(let i=0;i<grid.length&&hi<0;i++){const r=grid[i];if(colOf(r,/^year$/)>=0&&colOf(r,/^model$/)>=0&&colOf(r,/^(price|cost|invoice)/)>=0)hi=i;}
+  if(hi<0)return null;
+  const h=grid[hi],cy=colOf(h,/^year$/),cm=colOf(h,/^model$/),ct=colOf(h,/^trim$/),cp=colOf(h,/^(price|cost|invoice)/);
+  let title="";
+  for(let i=0;i<hi&&!title;i++){const r=grid[i];if(!blank(r)){const cells=r.filter(c=>String(c||"").trim());if(cells.length===1)title=cells[0];}}
+  const rows=[];let i=hi+1;
+  for(;i<grid.length;i++){const r=grid[i];if(blank(r))break;rows.push({year:cell(r,cy),model:cell(r,cm),trim:ct>=0?cell(r,ct):"",price:cell(r,cp),_row:i+1});}
+  const fees=[],lien=[];let url="",inFees=false,block=[];
+  const flush=()=>{if(block.length)lien.push(block);block=[];};
+  for(let j=i;j<grid.length;j++){
+    const r=grid[j];
+    if(blank(r)){flush();inFees=false;continue;}
+    const cells=r.map(c=>String(c||"").trim()).filter(Boolean);
+    const link=cells.find(c=>/^https?:\/\//i.test(c));
+    if(link){url=link;continue;}
+    if(/sticker/i.test(cells.join(" ")))continue;
+    if(/^fees?\b/i.test(cell(r,0))){flush();inFees=true;continue;}
+    if(inFees){const amt=r.slice(1).map(c=>String(c||"").trim()).find(c=>/^\$?\s*[\d,]+(\.\d+)?$/.test(c));if(cell(r,0)&&amt){fees.push({name:cell(r,0),amount:amt});continue;}}
+    block.push(cells.join(" "));
+  }
+  flush();
+  const m=title.match(/(\d{1,2})\s*\/\s*(\d{4})/);
+  const months=["January","February","March","April","May","June","July","August","September","October","November","December"];
+  const label=m&&Number(m[1])>=1&&Number(m[1])<=12?months[Number(m[1])-1]+" "+m[2]:"";
+  return{title,label,rows,fees,lienholders:lien,window_sticker_url:url};
+}
+const PRICE_KEEP=new Set(["GC","GT","SLT","V6","V8","FCU","CU","AF","NY","US","DMV","DOC"]);
+function prettyCase(str){
+  return String(str||"").split(/(\s+|\/|-)/).map(p=>{
+    if(!p||/^(\s+|\/|-)$/.test(p)||/^\d/.test(p))return p;
+    const u=p.toUpperCase();
+    if(PRICE_KEEP.has(u))return u;
+    if(p.length>1&&p===u)return p[0]+p.slice(1).toLowerCase();
+    if(p===p.toLowerCase())return p[0].toUpperCase()+p.slice(1);
+    return p;
+  }).join("");
+}
+function guessMake(model){
+  const t=String(model||"").toLowerCase();
+  if(/wrangler|compass|gc\b|grand cherokee|wag|gladiator|recon|renegade|cherokee/.test(t))return"Jeep";
+  if(/1500|2500|3500|promaster|\bram\b/.test(t))return"RAM";
+  if(/durango|charger|hornet/.test(t))return"Dodge";
+  if(/pacifica|voyager/.test(t))return"Chrysler";
+  return"";
+}
+const BRAND_COLOR={RAM:"#B91C1C",Jeep:"#166534",Dodge:"#C2410C",Chrysler:"#1D4ED8"};
+function copyText(t,done){
+  const fallback=()=>{const ta=document.createElement("textarea");ta.value=t;ta.style.position="fixed";ta.style.opacity="0";document.body.appendChild(ta);ta.select();try{document.execCommand("copy");}catch(e){}ta.remove();done();};
+  try{if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(done,fallback);return;}}catch(e){}
+  fallback();
+}
+function LienCard({l}){
+  const[copied,setCopied]=useState(false);
+  return <div style={{background:"#fff",borderRadius:12,padding:"16px 18px",boxShadow:"0 1px 6px rgba(0,0,0,0.07)",display:"flex",flexDirection:"column",gap:4,minWidth:0}}>
+    <div style={{fontWeight:800,fontSize:15,lineHeight:1.3}}>{l.name}</div>
+    {l.lines.map((x,i)=><div key={i} style={{fontSize:14,color:"#374151"}}>{x}</div>)}
+    <div style={{marginTop:8}}><button type="button" onClick={()=>copyText(l.text,()=>{setCopied(true);setTimeout(()=>setCopied(false),1800);})} style={{border:"1.5px solid "+(copied?"#6EE7B7":"#D1D5DB"),background:copied?"#ECFDF5":"#fff",color:copied?"#047857":"#374151",borderRadius:8,padding:"6px 12px",fontSize:13,fontWeight:700,cursor:"pointer"}}>{copied?"✓ Copied":"Copy address"}</button></div>
+  </div>;
+}
+// The price list as brokers see it: grouped by brand, price in a clear pill, how many are in stock, then fees and lienholders
+function PriceListView({view,showStock}){
+  const[q,setQ]=useState("");
+  const rules=view.rules||[];
+  const ql=q.trim().toLowerCase();
+  const shown=rules.filter(r=>!ql||(r.year+" "+r.model+" "+(r.trim||"")+" "+(r.make||guessMake(r.model))).toLowerCase().includes(ql));
+  const groups=[];
+  shown.forEach(r=>{const mk=r.make||guessMake(r.model)||"Other";let g=groups.find(x=>x.make===mk);if(!g){g={make:mk,rows:[]};groups.push(g);}g.rows.push(r);});
+  const upd=view.sheet&&view.sheet.updated_at?new Date(view.sheet.updated_at).toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"}):"";
+  const pill=r=>{const a=Number(r.adjustment)||0;const base=r.base==="msrp"?"MSRP":"Invoice";const amt="$"+Math.abs(a).toLocaleString("en-US",{minimumFractionDigits:0,maximumFractionDigits:2});const txt=a<0?base+" − "+amt:a>0?base+" + "+amt:base;return <span style={{display:"inline-block",whiteSpace:"nowrap",background:a<0?"#ECFDF5":a>0?"#FFFBEB":"#F3F4F6",color:a<0?"#047857":a>0?"#B45309":"#374151",fontWeight:800,fontSize:15,padding:"6px 12px",borderRadius:20}}>{txt}</span>;};
+  const head=t=><div style={{display:"flex",alignItems:"baseline",gap:10,margin:"28px 0 10px"}}><h3 style={{margin:0,fontSize:18,fontWeight:800}}>{t[0]}</h3><span style={{fontSize:13,color:"#6B7280"}}>{t[1]}</span></div>;
+  return <div>
+    <div className="navy-keep" style={{background:"linear-gradient(135deg,#0F172A,#1E3A8A)",color:"#fff",borderRadius:16,padding:"22px 24px",marginBottom:16}}>
+      <div style={{fontSize:12,letterSpacing:"0.14em",fontWeight:700,color:"#93C5FD"}}>BROOKLYN CDJR</div>
+      <div style={{fontSize:26,fontWeight:800,margin:"4px 0 6px"}}>Price List{view.sheet&&view.sheet.label?" · "+view.sheet.label:""}</div>
+      <div style={{fontSize:14,color:"#CBD5E1",lineHeight:1.5}}>Every price is the car's invoice price plus or minus the amount shown. That total is the <b style={{color:"#fff"}}>Your Cost</b> on each car in Browse Inventory.{upd?" Updated "+upd+".":""}</div>
+    </div>
+    {head(["Price list",rules.length+" price row"+(rules.length===1?"":"s")])}
+    {rules.length>6&&<input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search the price list (model, trim, year)…" style={{width:"100%",boxSizing:"border-box",padding:"10px 14px",borderRadius:10,border:"1.5px solid #D1D5DB",fontSize:14,marginBottom:12}}/>}
+    {groups.map(g=><div key={g.make} style={{background:"#fff",borderRadius:14,boxShadow:"0 1px 6px rgba(0,0,0,0.07)",marginBottom:14,overflow:"hidden",borderLeft:"5px solid "+(BRAND_COLOR[g.make]||"#64748B")}}>
+      <div style={{padding:"12px 18px",background:"#F8FAFC",display:"flex",justifyContent:"space-between",alignItems:"baseline"}}><span style={{fontWeight:800,fontSize:16}}>{g.make}</span><span style={{fontSize:12,color:"#6B7280"}}>{g.rows.length} row{g.rows.length===1?"":"s"}</span></div>
+      {g.rows.map((r,i)=>{const all=!r.trim||/^(all|any)$/i.test(r.trim);return <div key={i} style={{display:"grid",gridTemplateColumns:"auto minmax(0,1fr) auto",gap:"6px 14px",alignItems:"center",padding:"14px 18px",borderTop:"1px solid #F3F4F6"}}>
+        <span style={{display:"inline-block",minWidth:54,textAlign:"center",background:"#EFF6FF",color:"#1D4ED8",fontWeight:700,fontSize:13,padding:"4px 8px",borderRadius:8}}>{String(r.year||"All years").replace(/\s*\/\s*/g," · ")}</span>
+        <div style={{minWidth:0}}><div style={{fontWeight:700,fontSize:16,lineHeight:1.25}}>{prettyCase(r.model)}</div><div style={{fontSize:13,color:all?"#9CA3AF":"#4B5563",marginTop:2}}>{all?"All trims":prettyCase(r.trim)}</div></div>
+        <div style={{textAlign:"right"}}>{pill(r)}{showStock&&<div style={{fontSize:12,color:r.cars?"#6B7280":"#9CA3AF",marginTop:4}}>{r.cars?r.cars+" in stock":"none in stock"}</div>}</div>
+      </div>;})}
+    </div>)}
+    {rules.length>0&&groups.length===0&&<div style={{padding:24,textAlign:"center",color:"#9CA3AF",background:"#fff",borderRadius:12}}>Nothing on the price list matches that.</div>}
+    {view.fees&&view.fees.length>0&&<>{head(["Fees","added to the deal"])}<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(160px,1fr))",gap:12}}>{view.fees.map((f,i)=><div key={i} style={{background:"#fff",borderRadius:12,padding:"14px 16px",boxShadow:"0 1px 6px rgba(0,0,0,0.07)"}}><div style={{fontSize:12,fontWeight:700,color:"#6B7280",letterSpacing:"0.04em",textTransform:"uppercase"}}>{f.name}</div><div style={{fontSize:24,fontWeight:800,marginTop:4}}>{"$"+Number(f.amount).toLocaleString("en-US",{minimumFractionDigits:0,maximumFractionDigits:2})}</div></div>)}</div></>}
+    {view.window_sticker_url&&<div style={{marginTop:18}}><a href={view.window_sticker_url} target="_blank" rel="noopener noreferrer" style={{display:"inline-flex",alignItems:"center",gap:8,background:"#fff",border:"1.5px solid #1D4ED8",color:"#1D4ED8",fontWeight:700,fontSize:15,padding:"11px 18px",borderRadius:10,textDecoration:"none",boxShadow:"0 1px 6px rgba(0,0,0,0.07)"}}>🔗 Window Sticker Lookup</a></div>}
+    {view.lienholders&&view.lienholders.length>0&&<>{head(["Lienholders we use","tap Copy to grab the full address"])}<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(260px,1fr))",gap:12}}>{view.lienholders.map((l,i)=><LienCard key={i} l={l}/>)}</div></>}
+  </div>;
+}
+const PRICE_TEMPLATE="BROOKLYN CDJR PRICE LIST 12/2026,,,\nYEAR,MODEL,TRIM,PRICE\n2027,1500 BIG HORN,ALL,INVOICE -4500\n2027,WRANGLER,RUBICON,INVOICE -1500\n2026/2027,DURANGO,GT V8,INVOICE -3500\n,,,\nFEES:,,,\nDOC,175,,\nNY DMV NEW PLATES,300,,\n,,,\nExample Lender 123 Main St Anytown NY 11111,,,\n";
+function PricingTab({isAdmin}){
+  const[data,setData]=useState(null),[loadErr,setLoadErr]=useState(""),[parsed,setParsed]=useState(null),[prev,setPrev]=useState(null),[prevErr,setPrevErr]=useState(""),[checking,setChecking]=useState(false),[saving,setSaving]=useState(false),[label,setLabel]=useState(""),[msg,setMsg]=useState(null),[paste,setPaste]=useState(false),[pasteText,setPasteText]=useState(""),[confirmClear,setConfirmClear]=useState(false),[urlText,setUrlText]=useState(""),[showGaps,setShowGaps]=useState(false);
+  const flash=(text,kind)=>{setMsg({text:text,kind:kind||"ok"});setTimeout(()=>setMsg(null),6000);};
+  const load=useCallback(async()=>{try{const d=await apiFetch("inventory?action=pricing");setData(d);setUrlText(d.window_sticker_url||"");setLoadErr("");}catch(e){setLoadErr(e.message);}},[]);
+  useEffect(()=>{load();},[load]);
+  async function runPreview(p){setChecking(true);setPrevErr("");try{const r=await apiFetch("inventory?action=pricing_preview",{method:"POST",body:{sheet:p}});setPrev(r);}catch(e){setPrev(null);setPrevErr(e.message);}finally{setChecking(false);}}
+  function takeText(text,name){const p=parsePriceSheet(text);if(!p||!p.rows.length){flash("I could not find the price list in that file. It needs a heading row with YEAR, MODEL, TRIM and PRICE.","error");return;}setParsed(p);setLabel(p.label||"");setPrev(null);runPreview(p);}
+  function readFile(f){if(!f)return;const r=new FileReader();r.onload=ev=>takeText(String(ev.target.result||""),f.name);r.readAsText(f);}
+  async function save(){setSaving(true);try{const r=await apiFetch("inventory?action=pricing_save",{method:"POST",body:{sheet:parsed,label:label}});flash("✓ Price list saved: "+r.rules_ok+" rows, "+(r.stats?r.stats.priced:0)+" cars now show a Your Cost.");setParsed(null);setPrev(null);setLabel("");await load();}catch(e){flash(e.message,"error");}finally{setSaving(false);}}
+  async function putSetting(body,okMsg){try{await apiFetch("inventory?action=pricing_settings",{method:"PUT",body:body});if(okMsg)flash(okMsg);await load();}catch(e){flash(e.message,"error");}}
+  async function clearSheet(){try{await apiFetch("inventory?action=pricing_clear",{method:"POST",body:{}});setConfirmClear(false);flash("Price list removed. Brokers no longer see a Your Cost.");await load();}catch(e){flash(e.message,"error");}}
+  function dl(name,text){const b=new Blob([text],{type:"text/csv"});const u=URL.createObjectURL(b);const a=document.createElement("a");a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1000);}
+  const cell=v=>{const t=String(v==null?"":v);return /[",\n]/.test(t)?'"'+t.replace(/"/g,'""')+'"':t;};
+  function dlCurrent(){const rows=[[(data.sheet&&data.sheet.label?"BROOKLYN CDJR PRICE LIST "+data.sheet.label:"BROOKLYN CDJR PRICE LIST"),"","",""],["YEAR","MODEL","TRIM","PRICE"]].concat(data.rules.map(r=>[r.year,r.model,r.trim,r.price]),[["","","",""],["FEES:","","",""]],data.fees.map(f=>[f.name,f.amount,"",""]),[["","","",""]],...data.lienholders.map(l=>[[l.name,"","",""]].concat(l.lines.map(x=>[x,"","",""])).concat([["","","",""]])));dl("price-list-"+String((data.sheet&&data.sheet.label)||"current").replace(/[^A-Za-z0-9]+/g,"-")+".csv",rows.map(r=>r.map(cell).join(",")).join("\n")+"\n");}
+  const card={background:"#fff",borderRadius:14,padding:20,boxShadow:"0 1px 6px rgba(0,0,0,0.07)",marginBottom:16};
+  const h3={margin:"0 0 4px",fontSize:16,fontWeight:700};
+  const sub={fontSize:13,color:"#6B7280",margin:"0 0 14px",lineHeight:1.5};
+  const chip=(bg,fg)=>({display:"inline-block",background:bg,color:fg,fontSize:12,fontWeight:700,padding:"4px 10px",borderRadius:20});
+  const pbtn=on=>({padding:"10px 18px",borderRadius:8,border:"none",background:on?"#1D4ED8":"#9CA3AF",color:"#fff",fontWeight:700,fontSize:14,cursor:on?"pointer":"not-allowed"});
+  const obtn={padding:"9px 14px",borderRadius:8,border:"1.5px solid #D1D5DB",background:"#fff",color:"#374151",fontWeight:600,fontSize:13,cursor:"pointer"};
+  const th={textAlign:"left",padding:"8px 10px",fontWeight:700,fontSize:11,textTransform:"uppercase",color:"#6B7280",whiteSpace:"nowrap"};
+  const td={padding:"8px 10px"};
+  const canSave=!!(prev&&prev.rules_ok>0&&label.trim()&&!saving&&!checking);
+  const gaps=data&&data.admin?data.admin.unpriced:[];
+  const gapTotal=gaps.reduce((a,b)=>a+b.count,0);
+  const empty=data&&!data.sheet;
+  return <div>
+    {msg&&<div style={{background:msg.kind==="error"?"#FEF2F2":"#ECFDF5",border:"1px solid "+(msg.kind==="error"?"#FCA5A5":"#6EE7B7"),color:msg.kind==="error"?"#B91C1C":"#047857",borderRadius:10,padding:"10px 14px",marginBottom:14,fontSize:14,fontWeight:600}}>{msg.text}</div>}
+    {loadErr&&<div style={{background:"#FEF2F2",border:"1px solid #FCA5A5",color:"#B91C1C",borderRadius:10,padding:"10px 14px",marginBottom:14,fontSize:14}}>{loadErr}</div>}
+    {isAdmin&&<div style={card}>
+      <h3 style={h3}>Upload this month's price list</h3>
+      <p style={sub}>Upload the same sheet you share with brokers, as a CSV or TSV (in Google Sheets: File &gt; Download &gt; CSV). It needs the table with the YEAR, MODEL, TRIM and PRICE columns; the fees and lienholders under it are picked up too. Prices are read as INVOICE plus or minus an amount, like INVOICE -4500. A new upload replaces the old list.</p>
+      <div style={{display:"flex",gap:10,flexWrap:"wrap",alignItems:"center"}}>
+        <label style={{...pbtn(true),display:"inline-block"}}>📂 Choose file<input type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain" style={{display:"none"}} onChange={e=>{readFile(e.target.files&&e.target.files[0]);e.target.value="";}}/></label>
+        <button type="button" onClick={()=>setPaste(p=>!p)} style={obtn}>Paste from a spreadsheet</button>
+        <button type="button" onClick={()=>dl("price-list-template.csv",PRICE_TEMPLATE)} style={obtn}>Download a template</button>
+      </div>
+      {paste&&<div style={{marginTop:12}}><textarea value={pasteText} onChange={e=>setPasteText(e.target.value)} placeholder="Select the whole price sheet in Google Sheets or Excel, copy it, and paste it here" rows={6} style={{width:"100%",boxSizing:"border-box",padding:10,borderRadius:8,border:"1.5px solid #D1D5DB",fontSize:13,fontFamily:"monospace"}}/><button type="button" disabled={!pasteText.trim()} onClick={()=>{takeText(pasteText,"pasted data");setPaste(false);setPasteText("");}} style={{...pbtn(!!pasteText.trim()),marginTop:8}}>Use pasted data</button></div>}
+      {parsed&&<div style={{marginTop:18,paddingTop:16,borderTop:"1px solid #F3F4F6"}}>
+        <div style={{display:"flex",justifyContent:"space-between",gap:10,flexWrap:"wrap",alignItems:"center",marginBottom:10}}><div style={{fontWeight:700,fontSize:15}}>Here is what I read <span style={{fontWeight:400,color:"#6B7280",fontSize:13}}>({parsed.rows.length} price rows, {parsed.fees.length} fees, {parsed.lienholders.length} lienholders)</span></div><button type="button" onClick={()=>{setParsed(null);setPrev(null);setPrevErr("");}} style={obtn}>Cancel</button></div>
+        {checking&&<div style={{fontSize:13,color:"#6B7280"}}>Checking against your inventory…</div>}
+        {prevErr&&<div style={{background:"#FEF2F2",border:"1px solid #FCA5A5",color:"#B91C1C",borderRadius:10,padding:"10px 14px",fontSize:13}}>{prevErr}</div>}
+        {prev&&!checking&&<div>
+          <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:10}}>
+            <span style={chip("#ECFDF5","#047857")}>✓ {prev.rules_ok} price rows read</span>
+            <span style={chip("#EFF6FF","#1D4ED8")}>{prev.stats.priced} of {prev.stats.cars} cars get a Your Cost</span>
+            {prev.stats.no_rule>0&&<span style={chip("#FFFBEB","#B45309")}>{prev.stats.no_rule} cars are not on the list</span>}
+            {prev.unused_rules>0&&<span style={chip("#F3F4F6","#374151")}>{prev.unused_rules} row{prev.unused_rules===1?"":"s"} match no cars</span>}
+            {prev.skipped_total>0&&<span style={chip("#FEF2F2","#B91C1C")}>{prev.skipped_total} rows skipped</span>}
+            {prev.fees.length>0&&<span style={chip("#F3F4F6","#374151")}>{prev.fees.length} fees</span>}
+            {prev.lienholders.length>0&&<span style={chip("#F3F4F6","#374151")}>{prev.lienholders.length} lienholders</span>}
+          </div>
+          {prev.kept_fees&&<div style={{fontSize:13,color:"#6B7280",marginBottom:6}}>No fees were found in this file, so the current fees stay.</div>}
+          {prev.kept_lienholders&&<div style={{fontSize:13,color:"#6B7280",marginBottom:6}}>No lienholders were found in this file, so the current lienholders stay.</div>}
+          {prev.skipped.length>0&&<ul style={{margin:"0 0 12px",paddingLeft:18,fontSize:13,color:"#B91C1C"}}>{prev.skipped.slice(0,6).map(x=><li key={x.row}>Row {x.row}: {x.reason}</li>)}</ul>}
+          {prev.unpriced.length>0&&<div style={{fontSize:13,color:"#92400E",background:"#FFFBEB",border:"1px solid #FCD34D",borderRadius:10,padding:"10px 14px",marginBottom:12}}><b>Cars with no matching row</b> (brokers will see no Your Cost on these): {prev.unpriced.slice(0,6).map(g=>g.count+" × "+g.label).join("; ")}{prev.unpriced.length>6?"; and "+(prev.unpriced.length-6)+" more types":""}.</div>}
+          <div style={{display:"flex",gap:10,flexWrap:"wrap",alignItems:"flex-end",margin:"4px 0 14px"}}>
+            <div style={{flex:"1 1 200px",maxWidth:280}}><label style={{display:"block",fontSize:12,fontWeight:600,color:"#374151",marginBottom:4}}>Name this price list</label><input value={label} onChange={e=>setLabel(e.target.value)} placeholder="November 2026" style={{width:"100%",boxSizing:"border-box",padding:"9px 12px",borderRadius:8,border:"1.5px solid #D1D5DB",fontSize:14}}/></div>
+            <button type="button" disabled={!canSave} onClick={save} style={pbtn(canSave)}>{saving?"Saving…":"Save price list"}</button>
+          </div>
+          <div style={{fontSize:13,fontWeight:700,color:"#6B7280",marginBottom:8}}>HOW BROKERS WILL SEE IT</div>
+          <div style={{background:"#F1F5F9",borderRadius:14,padding:14}}><PriceListView view={{...prev,sheet:{label:label||prev.label,updated_at:null}}} showStock={true}/></div>
+        </div>}
+      </div>}
+    </div>}
+    {isAdmin&&data&&<div style={card}>
+      <h3 style={h3}>Settings</h3>
+      <label style={{display:"flex",gap:10,alignItems:"flex-start",fontSize:14,cursor:"pointer",marginTop:10}}><input type="checkbox" checked={data.show_invoice_to_brokers!==false} onChange={e=>{const v=e.target.checked;setData(d=>({...d,show_invoice_to_brokers:v}));putSetting({show_invoice_to_brokers:v});}} style={{marginTop:3}}/><span><b>Show the invoice price to brokers</b><br/><span style={{color:"#6B7280",fontSize:13}}>On: each car shows its Invoice and Your Cost. Off: brokers see only Your Cost.</span></span></label>
+      <div style={{marginTop:16,paddingTop:14,borderTop:"1px solid #F3F4F6"}}>
+        <label style={{display:"block",fontSize:14,fontWeight:700,marginBottom:4}}>Window sticker lookup link</label>
+        <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><input value={urlText} onChange={e=>setUrlText(e.target.value)} placeholder="https://…" style={{flex:"1 1 280px",padding:"9px 12px",borderRadius:8,border:"1.5px solid #D1D5DB",fontSize:14}}/><button type="button" onClick={()=>putSetting({window_sticker_url:urlText.trim()},urlText.trim()?"Window sticker link saved.":"Window sticker link removed.")} style={obtn}>Save link</button></div>
+        <div style={{fontSize:12,color:"#6B7280",marginTop:4}}>Brokers get a Window Sticker Lookup button. (A CSV file does not carry the link, so paste it here once.)</div>
+      </div>
+      {data.sheet&&<div style={{marginTop:16,paddingTop:14,borderTop:"1px solid #F3F4F6",display:"flex",gap:10,flexWrap:"wrap",alignItems:"center"}}>
+        <button type="button" onClick={dlCurrent} style={obtn}>Download this price list</button>
+        {!confirmClear?<button type="button" onClick={()=>setConfirmClear(true)} style={{...obtn,color:"#B91C1C",borderColor:"#FCA5A5"}}>Remove price list</button>:<span style={{display:"inline-flex",gap:8,alignItems:"center",fontSize:13,flexWrap:"wrap"}}>Brokers will stop seeing a Your Cost, the fees and the lienholders. <button type="button" onClick={clearSheet} style={{...obtn,background:"#B91C1C",color:"#fff",borderColor:"#B91C1C"}}>Yes, remove it</button><button type="button" onClick={()=>setConfirmClear(false)} style={obtn}>Keep it</button></span>}
+      </div>}
+    </div>}
+    {isAdmin&&data&&data.sheet&&gapTotal>0&&<div style={{...card,background:"#FFFBEB",border:"1px solid #FCD34D"}}>
+      <div style={{fontWeight:700,fontSize:15,color:"#92400E"}}>⚠ {gapTotal} car{gapTotal===1?" is":"s are"} not on this price list</div>
+      <div style={{fontSize:13,color:"#92400E",margin:"4px 0 8px"}}>Brokers see no Your Cost on these. <button type="button" onClick={()=>setShowGaps(x=>!x)} style={{border:"none",background:"none",color:"#1D4ED8",fontWeight:700,cursor:"pointer",padding:0,fontSize:13}}>{showGaps?"Hide the list":"Show the list"}</button></div>
+      {showGaps&&<div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}><thead><tr>{["Cars","Type"].map(h=><th key={h} style={th}>{h}</th>)}</tr></thead><tbody>{gaps.map(g=><tr key={g.label} style={{borderTop:"1px solid #FDE68A"}}><td style={{...td,fontWeight:800}}>{g.count}</td><td style={td}>{g.label}</td></tr>)}</tbody></table></div>}
+    </div>}
+    {!data&&!loadErr&&<div style={{padding:30,textAlign:"center",color:"#9CA3AF"}}>Loading…</div>}
+    {empty&&<div style={{background:"#fff",borderRadius:14,padding:40,textAlign:"center",boxShadow:"0 1px 6px rgba(0,0,0,0.07)"}}><div style={{fontSize:40}}>💲</div><div style={{fontSize:18,fontWeight:800,marginTop:6}}>{isAdmin?"No price list yet":"The price list has not been posted yet"}</div><div style={{fontSize:14,color:"#6B7280",marginTop:6}}>{isAdmin?"Upload this month's price list above and it shows up here for brokers.":"Check back soon."}</div></div>}
+    {data&&data.sheet&&<PriceListView view={data} showStock={true}/>}
   </div>;
 }
 

@@ -20,6 +20,229 @@ async function readMeta() {
   return null
 }
 
+// ---------- Monthly price list ----------
+// The dealer's monthly price list says things like "INVOICE -4500" for a kind of car. A car's "Your Cost" is its invoice
+// price with the matching row applied. The list, the fees and the lienholders live in the private storage bucket
+// (no database change needed). The invoice price itself only goes to brokers while the admin setting allows it.
+const PRICING_PATH = 'system/pricing-sheet.json'
+let _pricing = { at: 0, val: null }
+async function readPricing(force) {
+  if (!force && Date.now() - _pricing.at < 20000) return _pricing.val
+  let val = null
+  try {
+    const { data, error } = await supabase.storage.from(META_BUCKET).download(PRICING_PATH)
+    if (!error && data) { const j = JSON.parse(await data.text()); if (j && Array.isArray(j.rules)) val = j }
+  } catch (e) { /* nothing uploaded yet */ }
+  _pricing = { at: Date.now(), val }
+  return val
+}
+async function writePricing(obj) {
+  await supabase.storage.createBucket(META_BUCKET, { public: false })
+  const { error } = await supabase.storage.from(META_BUCKET).upload(PRICING_PATH, Buffer.from(JSON.stringify(obj)), { contentType: 'application/json', upsert: true })
+  if (error) throw new Error(error.message)
+  _pricing = { at: Date.now(), val: obj }
+}
+const clip = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n)
+const nz = x => String(x == null ? '' : x).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+const round2 = n => Math.round(n * 100) / 100
+function parseMoney(v) {
+  if (v == null) return null
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null
+  const t = String(v).replace(/[$,\s]/g, '')
+  if (!/^-?\d+(\.\d+)?$/.test(t)) return null
+  return parseFloat(t)
+}
+function ymmParts(raw) {
+  const t = String(raw || '').trim().split(/\s+/).filter(Boolean)
+  let year = ''
+  if (t[0] && /^(19|20)\d\d$/.test(t[0])) year = t.shift()
+  let make = t.shift() || ''
+  const two = (make + ' ' + (t[0] || '')).toLowerCase()
+  if (['alfa romeo', 'land rover', 'aston martin', 'rolls royce'].includes(two)) make += ' ' + t.shift()
+  if (make.toLowerCase() === 'ram') make = 'RAM'
+  return { year, make, model: t.join(' ') }
+}
+const KEEP_UPPER = new Set(['AF', 'FCU', 'CU', 'US', 'USA', 'NY', 'NJ', 'PO', 'DMV', 'DOC', 'LLC', 'GC', 'GT', 'SLT', 'V6', 'V8', 'NA'])
+const SMALL = new Set(['of', 'and', 'the', 'to', 'at'])
+// ALL CAPS text becomes Title Case; text that is already mixed case only has all-lowercase words capitalised
+function titleCase(str) {
+  const t = String(str || '')
+  const allCaps = !/[a-z]/.test(t)
+  return t.replace(/[A-Za-z][A-Za-z']*/g, (w, i) => {
+    const u = w.toUpperCase()
+    if (KEEP_UPPER.has(u)) return u
+    if (allCaps) { const lw = w.toLowerCase(); return (i > 0 && SMALL.has(lw)) ? lw : lw[0].toUpperCase() + lw.slice(1) }
+    if (w === w.toLowerCase() && !SMALL.has(w)) return w[0].toUpperCase() + w.slice(1)
+    return w
+  })
+}
+// "INVOICE -4500", "INVOICE - 3000", "INVOICE +500", "INVOICE", "MSRP -1000", "-500"  ->  { base, adjustment }
+function parsePrice(text) {
+  const s = String(text == null ? '' : text).replace(/[\u2212\u2013\u2014]/g, '-').trim()
+  if (!s) return { ok: false, reason: 'No price' }
+  if (s.includes('%')) return { ok: false, reason: 'Percent prices are not supported; use a dollar amount like INVOICE -4500' }
+  const base = /^msrp\b/i.test(s) ? 'msrp' : /^invoice\b/i.test(s) ? 'invoice' : null
+  let rest = s.replace(/^(invoice|msrp)\b/i, '').trim()
+  if (!rest) return base ? { ok: true, base, adjustment: 0 } : { ok: false, reason: 'Price should look like INVOICE -4500' }
+  let neg = false, pos = false
+  if (/^\(.*\)$/.test(rest)) { neg = true; rest = rest.slice(1, -1).trim() }
+  if (rest.startsWith('-')) { neg = true; rest = rest.slice(1) } else if (rest.startsWith('+')) { pos = true; rest = rest.slice(1) }
+  rest = rest.replace(/[$,\s]/g, '')
+  if (!/^\d+(\.\d+)?$/.test(rest)) return { ok: false, reason: 'Price "' + clip(s, 24) + '" is not like INVOICE -4500' }
+  if (!neg && !pos) return { ok: false, reason: 'Say whether to add or take off, like INVOICE -4500 ("' + clip(s, 24) + '")' }
+  const n = parseFloat(rest)
+  if (n > 100000) return { ok: false, reason: 'That amount is unreasonably large' }
+  return { ok: true, base: base || 'invoice', adjustment: round2(neg ? -n : n) }
+}
+function parseYears(t) {
+  const ys = String(t == null ? '' : t).match(/(?:19|20)\d\d/g)
+  return ys && ys.length ? [...new Set(ys)] : null
+}
+const splitAlts = x => String(x || '').split(/\s+-\s+|\/|;|\s+or\s+/i).map(a => nz(a).split(' ').filter(Boolean)).filter(a => a.length)
+// A row's MODEL and TRIM words are shorthand ("GC 2 ROW", "1500 BIG HORN", "TRADE/xpress", "GT plus V6"); turn them into a test for one car
+function compileRule(r) {
+  let text = String(r.model || '')
+  let notL = false, needL = false
+  text = text.replace(/\b([23])\s*-?\s*row\b/gi, (m, n) => { if (n === '2') notL = true; else needL = true; return ' ' })
+  text = text.replace(/\bGC\b/gi, 'Grand Cherokee')
+  const mtRaw = text.replace(/\s+/g, ' ').trim().toLowerCase()
+  const trimText = String(r.trim || '').trim()
+  const gas = /^gas(oline)?$/i.test(trimText)
+  const allTrims = !trimText || /^(all|any)(\s+trims?)?$/i.test(trimText) || gas
+  const altTokens = allTrims ? [] : splitAlts(trimText)
+  const years = parseYears(r.year)
+  const mt = nz(mtRaw)
+  const score = (years ? 1 : 0) + mt.split(' ').length * 5 + (altTokens.length ? 5 + Math.max(...altTokens.map(a => a.length)) : 0) + (gas ? 2 : 0) + (notL || needL ? 2 : 0)
+  return { years, mt, mtRaw, notL, needL, gas, altTokens, score }
+}
+function carKey(v) { const p = ymmParts(v.year_make_model); return { year: p.year, model: nz(p.model), trim: nz(v.trim) } }
+// One way of naming a trim: a single word may sit inside a longer one ("xpress" in "Express"); several words must appear together in order
+// ("Sport S" is not "Sport" or "Sport 4 Door"); V6 means not HEMI / V8, V8 means HEMI or V8
+function altOk(ts, trim) {
+  const words = ts.filter(t => t !== 'v6' && t !== 'v8')
+  if (ts.includes('v6') && /hemi|v8/.test(trim)) return false
+  if (ts.includes('v8') && !/hemi|v8/.test(trim)) return false
+  if (!words.length) return true
+  if (words.length === 1) return trim.includes(words[0])
+  return (' ' + trim).includes(' ' + words.join(' '))
+}
+function ruleFits(c, k) {
+  if (c.years && !c.years.includes(k.year)) return false
+  if (!c.mt || !k.model) return false
+  let restAlts = []
+  if (k.model === c.mt || k.model.startsWith(c.mt)) restAlts = []
+  else if (c.mtRaw.startsWith(k.model + ' ')) restAlts = splitAlts(c.mtRaw.slice(k.model.length + 1))
+  else return false
+  const isL = / l$/.test(k.model)
+  if (c.notL && isL) return false
+  if (c.needL && !isL) return false
+  if (c.gas && /daytona/.test(k.model)) return false
+  if (restAlts.length && !restAlts.some(ts => altOk(ts, k.trim))) return false
+  if (c.altTokens.length && !c.altTokens.some(ts => altOk(ts, k.trim))) return false
+  return true
+}
+// The most specific row that fits the car; on a tie the later row wins
+function bestRule(comp, k) {
+  let best = null, bs = -1
+  for (let i = 0; i < comp.length; i++) if (ruleFits(comp[i], k) && comp[i].score >= bs) { best = i; bs = comp[i].score }
+  return best
+}
+function ruleLabel(r) {
+  const tr = String(r.trim || '').trim()
+  return [r.year, titleCase(r.model)].filter(Boolean).join(' ') + (tr && !/^(all|any)$/i.test(tr) ? ' \u00b7 ' + titleCase(tr) : '')
+}
+// Tidy one lienholder (a block of 1-2 lines from the sheet) into a name and address lines
+function formatLien(lines) {
+  const L = (lines || []).map(x => clip(x, 200)).filter(Boolean)
+  if (!L.length) return null
+  let name = '', addr = ''
+  if (L.length === 1) {
+    const t = L[0]
+    if (t.includes(',')) { const parts = t.split(',').map(x => x.trim()).filter(Boolean); name = parts[0]; addr = parts.slice(1).join(', ') }
+    else { const m = t.search(/\bP\.?\s?O\.?\s*BOX\b|\bPOBOX\b|\b\d{1,6}\s+[A-Za-z0-9]/i); if (m > 0) { name = t.slice(0, m).trim(); addr = t.slice(m).trim() } else name = t }
+  } else { name = L[0]; addr = L.slice(1).join(', ') }
+  let street = '', rest = addr
+  const sm = addr.match(/^((?:P\.?\s?O\.?\s*BOX|POBOX)\s*\d+|\d+\s+.*?\b(?:DR|DRIVE|ST|STREET|AVE|AVENUE|RD|ROAD|BLVD|BOULEVARD|PKWY|PARKWAY|HWY|HIGHWAY|LN|LANE|WAY|CT|COURT|PL|PLACE|CIR|CIRCLE|TER|TERRACE|PLZ|PLAZA)\b\.?)[\s,]*(.*)$/i)
+  if (sm) { street = sm[1]; rest = sm[2] }
+  street = titleCase(street.replace(/\bP\.?\s?O\.?\s*BOX\s*/i, 'PO Box ').trim())
+  let cityLine = ''
+  const cm = rest.match(/^(.*?)[\s,]*([A-Za-z]{2})\s+(\d{5}(?:-\d{4})?)$/)
+  if (cm && cm[1]) cityLine = titleCase(cm[1]) + ', ' + cm[2].toUpperCase() + ' ' + cm[3]
+  else if (rest) cityLine = titleCase(rest)
+  const out = [street, cityLine].filter(Boolean)
+  const nm = titleCase(name)
+  return { name: nm, lines: out, text: [nm].concat(out).join('\n') }
+}
+// Turn what the browser read from the sheet into clean rules, fees and lienholders; report the rows that could not be used
+function cleanSheet(p) {
+  p = p || {}
+  const rules = [], skipped = []
+  const rows = Array.isArray(p.rows) ? p.rows.slice(0, 2000) : []
+  rows.forEach((r, i) => {
+    if (!r || typeof r !== 'object') return
+    const row = Number(r._row) || i + 1
+    const model = clip(r.model, 80), trim = clip(r.trim, 80), year = clip(r.year, 20), price = clip(r.price, 40)
+    if (!model && !price) return
+    if (!model) { skipped.push({ row, reason: 'No model named' }); return }
+    const pp = parsePrice(price)
+    if (!pp.ok) { skipped.push({ row, reason: pp.reason }); return }
+    rules.push({ year, model, trim, price, base: pp.base, adjustment: pp.adjustment, row })
+  })
+  const fees = []
+  for (const f of (Array.isArray(p.fees) ? p.fees.slice(0, 40) : [])) { const amt = parseMoney(f && f.amount); const nm = clip(f && f.name, 60); if (nm && amt != null && amt >= 0) fees.push({ name: titleCase(nm), amount: round2(amt) }) }
+  const lienholders = []
+  for (const b of (Array.isArray(p.lienholders) ? p.lienholders.slice(0, 80) : [])) { const l = formatLien(Array.isArray(b) ? b : [b]); if (l && l.name) lienholders.push(l) }
+  const url = clip(p.window_sticker_url, 500)
+  return { title: clip(p.title, 120), label: clip(p.label, 60), rules, skipped, total: rows.length, fees, lienholders, window_sticker_url: /^https?:\/\//i.test(url) ? url : '' }
+}
+async function loadCars(cols) {
+  const out = []
+  for (let from = 0; ; from += 1000) {
+    const page = await supabase.from('inventory').select(cols).order('id', { ascending: true }).range(from, from + 999)
+    if (page.error) throw new Error(page.error.message)
+    out.push(...(page.data || []))
+    if ((page.data || []).length < 1000) break
+  }
+  return out
+}
+async function takenVins() {
+  const { data } = await supabase.from('deals').select('vin,status').in('status', ['Application', 'Approved', 'All Docs In', 'eDocs Sent', 'Docs Sent', 'Ready to Pick Up', 'Completed'])
+  const taken = new Set()
+  for (const d of data || []) if (d.status !== 'Application') taken.add(d.vin)
+  return taken
+}
+function topMake(obj) { let b = '', n = 0; for (const k in obj) if (obj[k] > n) { b = k; n = obj[k] } return b }
+// Which row each car gets, how many cars each row covers, and the cars no row covers
+function evaluate(rules, cars) {
+  const comp = rules.map(compileRule)
+  const counts = rules.map(() => 0), makes = rules.map(() => ({}))
+  const stats = { cars: cars.length, priced: 0, no_rule: 0, no_base: 0 }
+  const groups = new Map(), sample = []
+  for (const c of cars) {
+    const p = ymmParts(c.year_make_model)
+    const hit = comp.length ? bestRule(comp, carKey(c)) : null
+    if (hit == null) { if (comp.length) { stats.no_rule++; const key = [[p.year, p.make, p.model].filter(Boolean).join(' '), c.trim || '(no trim)'].join(' \u00b7 '); groups.set(key, (groups.get(key) || 0) + 1) } continue }
+    counts[hit]++; makes[hit][p.make] = (makes[hit][p.make] || 0) + 1
+    const r = rules[hit], b = r.base === 'msrp' ? parseMoney(c.msrp) : parseMoney(c.invoice_price)
+    if (b == null) { stats.no_base++; continue }
+    stats.priced++
+    if (sample.length < 6) sample.push({ stock_num: c.stock_num, car: [p.year, p.make, p.model].filter(Boolean).join(' ') + (c.trim ? ' ' + c.trim : ''), invoice: b, adjustment: r.adjustment, your_cost: round2(b + r.adjustment), rule: ruleLabel(r) })
+  }
+  return { counts, makes, stats, sample, groups: [...groups.entries()].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)) }
+}
+function viewOf(sheet, ev) {
+  const rules = sheet ? sheet.rules : []
+  return {
+    sheet: rules.length ? { title: sheet.title || '', label: sheet.label || '', updated_at: sheet.uploaded_at || null, count: rules.length } : null,
+    rules: rules.map((r, i) => ({ year: r.year, model: r.model, trim: r.trim, price: r.price, base: r.base, adjustment: r.adjustment, make: topMake(ev.makes[i]), cars: ev.counts[i] })),
+    fees: (sheet && sheet.fees) || [],
+    lienholders: (sheet && sheet.lienholders) || [],
+    window_sticker_url: (sheet && sheet.window_sticker_url) || '',
+    show_invoice_to_brokers: !(sheet && sheet.show_invoice_to_brokers === false)
+  }
+}
+const PRICING_CARS = 'vin,stock_num,year_make_model,model_number,trim,invoice_price,msrp,hidden'
+
 export default async function handler(req, res) {
   cors(res)
   if (req.method === 'OPTIONS') return res.status(204).end()
@@ -29,6 +252,66 @@ export default async function handler(req, res) {
     if (!session) return
     const meta = await readMeta()
     return ok(res, meta || { refreshed_at: null })
+  }
+
+  // ----- Pricing tab: everyone with a login sees the price list; only full admins upload, preview and change it -----
+  if (typeof req.query.action === 'string' && req.query.action.startsWith('pricing')) {
+    const session = await requireAny(req, res)
+    if (!session) return
+    const action = req.query.action
+    const body = req.body || {}
+    const isAdmin = session.role === 'admin'
+    if (!isAdmin && session.role !== 'broker') return err(res, 'Pricing is not available for this account', 403)
+    let me = null
+    if (isAdmin) { const r = await supabase.from('admins').select('*').eq('id', session.user_id).single(); me = r.data }
+    if (me && me.role === 'fleet_manager') return err(res, 'Only admins can see pricing', 403)
+    try {
+      if (req.method === 'GET' && action === 'pricing') {
+        const sheet = await readPricing(true)
+        let cars = (await loadCars(PRICING_CARS)).filter(c => !c.hidden)
+        if (!isAdmin) { const taken = await takenVins(); cars = cars.filter(c => !taken.has(c.vin)) }
+        const ev = evaluate(sheet ? sheet.rules : [], cars)
+        const out = viewOf(sheet, ev)
+        if (isAdmin) out.admin = { stats: ev.stats, unpriced: ev.groups.slice(0, 100), by: (sheet && sheet.by) || null }
+        return ok(res, out)
+      }
+      if (!isAdmin) return err(res, 'Only admins can change pricing', 403)
+      if (req.method === 'POST' && (action === 'pricing_preview' || action === 'pricing_save')) {
+        const c = cleanSheet(body.sheet)
+        if (action === 'pricing_save' && !c.rules.length) return err(res, 'No usable price rows were found in that file. Check that it has a YEAR / MODEL / TRIM / PRICE table.')
+        const before = await readPricing(true)
+        const cars = (await loadCars(PRICING_CARS)).filter(x => !x.hidden)
+        const ev = evaluate(c.rules, cars)
+        const keptFees = !c.fees.length && !!(before && before.fees && before.fees.length), keptLien = !c.lienholders.length && !!(before && before.lienholders && before.lienholders.length)
+        const label = clip(body.label, 60) || c.label || new Date().toLocaleString('en-US', { month: 'long', year: 'numeric' })
+        const next = {
+          title: c.title || (before && before.title) || '', label, uploaded_at: new Date().toISOString(), by: me ? me.name : null,
+          show_invoice_to_brokers: before ? before.show_invoice_to_brokers !== false : true,
+          window_sticker_url: c.window_sticker_url || (before && before.window_sticker_url) || '',
+          rules: c.rules, fees: keptFees ? before.fees : c.fees, lienholders: keptLien ? before.lienholders : c.lienholders
+        }
+        const out = { ...viewOf(next, ev), label, rules_ok: c.rules.length, total: c.total, skipped: c.skipped.slice(0, 20), skipped_total: c.skipped.length, stats: ev.stats, sample: ev.sample, unpriced: ev.groups.slice(0, 100), kept_fees: keptFees, kept_lienholders: keptLien, unused_rules: ev.counts.filter(n => n === 0).length }
+        if (action === 'pricing_preview') return ok(res, out)
+        await writePricing(next)
+        return ok(res, { ...out, saved: true })
+      }
+      if (req.method === 'PUT' && action === 'pricing_settings') {
+        const cur = (await readPricing(true)) || { rules: [] }
+        const next = { ...cur }
+        let touched = false
+        if (body.show_invoice_to_brokers !== undefined) { if (typeof body.show_invoice_to_brokers !== 'boolean') return err(res, 'Choose on or off'); next.show_invoice_to_brokers = body.show_invoice_to_brokers; touched = true }
+        if (body.window_sticker_url !== undefined) { const u = clip(body.window_sticker_url, 500); if (u && !/^https?:\/\//i.test(u)) return err(res, 'The link must start with http:// or https://'); next.window_sticker_url = u; touched = true }
+        if (!touched) return err(res, 'Nothing to change')
+        await writePricing(next)
+        return ok(res, { show_invoice_to_brokers: next.show_invoice_to_brokers !== false, window_sticker_url: next.window_sticker_url || '' })
+      }
+      if (req.method === 'POST' && action === 'pricing_clear') {
+        await supabase.storage.from(META_BUCKET).remove([PRICING_PATH])
+        _pricing = { at: Date.now(), val: null }
+        return ok(res, { cleared: true })
+      }
+    } catch (e) { return err(res, 'Pricing failed: ' + e.message, 500) }
+    return err(res, 'Unknown pricing request', 404)
   }
 
   if (req.method === 'GET') {
@@ -48,7 +331,23 @@ export default async function handler(req, res) {
     const taken = new Set()
     for (const d of dealRows || []) { if (d.status === 'Application') pending.add(d.vin); else taken.add(d.vin) }
     const flagged = data.map(v => ({ ...v, credit_pending: pending.has(v.vin), unavailable: taken.has(v.vin) }))
-    return ok(res, session.role === 'admin' ? flagged : flagged.filter(v => !v.unavailable && !v.hidden))
+    const pricing = await readPricing()
+    const comp = pricing ? pricing.rules.map(compileRule) : []
+    let seeCost = false
+    if (session.role === 'admin') { const { data: me } = await supabase.from('admins').select('role').eq('id', session.user_id).single(); seeCost = !(me && me.role === 'fleet_manager') }
+    const showInv = !(pricing && pricing.show_invoice_to_brokers === false)
+    const shape = v => {
+      const { invoice_price, ...rest } = v
+      const inv = parseMoney(invoice_price)
+      const hit = comp.length ? bestRule(comp, carKey(v)) : null
+      const rule = hit != null ? pricing.rules[hit] : null
+      const b = rule ? (rule.base === 'msrp' ? parseMoney(v.msrp) : inv) : null
+      const adj = rule && b != null ? rule.adjustment : null
+      const your_cost = adj != null ? round2(b + adj) : null
+      if (session.role === 'admin') return seeCost ? { ...rest, invoice_price, invoice: inv, price_adj: adj, price_rule: rule ? ruleLabel(rule) : null, no_price_row: comp.length > 0 && hit == null, your_cost } : rest
+      return { ...rest, your_cost, ...(showInv && inv != null ? { invoice: inv } : {}) }
+    }
+    return ok(res, (session.role === 'admin' ? flagged : flagged.filter(v => !v.unavailable && !v.hidden)).map(shape))
   }
 
   // Admin: hide a car from brokers (or show it again). Hidden cars stay hidden when a new CSV is uploaded.
