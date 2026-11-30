@@ -173,6 +173,9 @@ function formatLien(lines) {
   const nm = titleCase(name)
   return { name: nm, lines: out, text: [nm].concat(out).join('\n') }
 }
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+// "BROOKLYN CDJR PRICE LIST 12/2026" -> "December 2026"
+function titleLabel(title) { const m = String(title || '').match(/(\d{1,2})\s*\/\s*(\d{4})/); return m && +m[1] >= 1 && +m[1] <= 12 ? MONTHS[+m[1] - 1] + ' ' + m[2] : '' }
 // Turn what the browser read from the sheet into clean rules, fees and lienholders; report the rows that could not be used
 function cleanSheet(p) {
   p = p || {}
@@ -193,7 +196,7 @@ function cleanSheet(p) {
   const lienholders = []
   for (const b of (Array.isArray(p.lienholders) ? p.lienholders.slice(0, 80) : [])) { const l = formatLien(Array.isArray(b) ? b : [b]); if (l && l.name) lienholders.push(l) }
   const url = clip(p.window_sticker_url, 500)
-  return { title: clip(p.title, 120), label: clip(p.label, 60), rules, skipped, total: rows.length, fees, lienholders, window_sticker_url: /^https?:\/\//i.test(url) ? url : '' }
+  return { title: clip(p.title, 120), label: clip(p.label, 60) || titleLabel(p.title), rules, skipped, total: rows.length, fees, lienholders, window_sticker_url: /^https?:\/\//i.test(url) ? url : '' }
 }
 async function loadCars(cols) {
   const out = []
@@ -429,8 +432,15 @@ export default async function handler(req, res) {
       const { error: metaErr } = await supabase.storage.from(META_BUCKET).upload(META_PATH, Buffer.from(JSON.stringify({ refreshed_at: refreshedAt, rows: withFlags.length, by: me ? me.name : null })), { contentType: 'application/json', upsert: true })
       if (metaErr) console.error('[inventory] could not record the refresh time:', metaErr.message)
     } catch (e) { console.error('[inventory] could not record the refresh time:', e.message) }
+    // The saved price list applies to the new feed straight away (Your Cost is worked out from each car's current invoice price).
+    // Tell the admin how many cars it covers so a new car that is not on the list does not slip by.
+    let pricingInfo = null
+    try {
+      const pr = await readPricing(true)
+      if (pr && pr.rules.length) { const cars = (await loadCars(PRICING_CARS)).filter(c => !c.hidden); const ev = evaluate(pr.rules, cars); pricingInfo = { label: pr.label || '', priced: ev.stats.priced, no_rule: ev.stats.no_rule, cars: ev.stats.cars, gaps: ev.groups.slice(0, 5) } }
+    } catch (e) { /* the import itself worked */ }
     const hid = flagsSaved ? await supabase.from('inventory').select('vin').eq('hidden', true) : { error: true }
-    return ok(res, { ok: true, inserted: withFlags.length, refreshed_at: refreshedAt, select_count: flagsSaved ? withFlags.filter(m => m.select_inventory).length : 0, hidden_kept: hid.error ? 0 : (hid.data || []).length, flags_saved: flagsSaved })
+    return ok(res, { ok: true, inserted: withFlags.length, refreshed_at: refreshedAt, select_count: flagsSaved ? withFlags.filter(m => m.select_inventory).length : 0, hidden_kept: hid.error ? 0 : (hid.data || []).length, flags_saved: flagsSaved, pricing: pricingInfo })
   }
 
   return err(res, 'Method not allowed', 405)

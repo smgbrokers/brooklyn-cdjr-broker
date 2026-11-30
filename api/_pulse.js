@@ -3,6 +3,23 @@ import { brokerCanSee } from './_team.js'
 
 // A tiny fingerprint of "what has changed" for the signed-in person. The screens ask for it every few seconds
 // and reload only the parts whose number moved, so everything stays live without refreshing the page.
+// A fingerprint of the two files that decide what a car costs: when the inventory feed was last uploaded, and the price list
+// (its date, row count and the show-invoice switch). It moves on every feed upload, even when only prices changed.
+const _stamps = {}
+async function fileStamp(path) {
+  const c = _stamps[path]
+  if (c && Date.now() - c.at < 8000) return c.v
+  let v = ''
+  try {
+    const { data, error } = await supabase.storage.from('deal-docs').download(path)
+    if (!error && data) { const j = JSON.parse(await data.text()); v = [j.refreshed_at, j.rows, j.uploaded_at, j.show_invoice_to_brokers, Array.isArray(j.rules) ? j.rules.length : '', j.label].join('|') }
+  } catch (e) { /* nothing there yet */ }
+  _stamps[path] = { at: Date.now(), v }
+  return v
+}
+export function _clearPulseCache() { for (const k of Object.keys(_stamps)) delete _stamps[k] }
+const hash20 = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h & 0xFFFFF }
+
 export async function buildPulse(session) {
   const maxId = async (table, narrow) => {
     let q = supabase.from(table).select('id').order('id', { ascending: false }).limit(1)
@@ -23,7 +40,9 @@ export async function buildPulse(session) {
     const total = await countOf('inventory')
     const hidden = await countOf('inventory', q => q.eq('hidden', true))
     const select = await countOf('inventory', q => q.eq('select_inventory', true))
-    return forBroker ? (total - hidden) * 1000000 + select : total * 1000000 + hidden * 1000 + select
+    const stamp = (await fileStamp('system/inventory-refresh.json')) + '#' + (await fileStamp('system/pricing-sheet.json'))
+    const base = forBroker ? (total - hidden) * 1000000 + select : total * 1000000 + hidden * 1000 + select
+    return base + hash20(stamp) * 2000000000
   }
 
   if (session.role === 'admin') {
