@@ -119,29 +119,32 @@ function CreditAppForm({onSubmit,onCancel,loading}){
   const parseRef=useRef(null);
   async function handleParseUpload(e){
     const file=e.target.files[0];if(!file)return;
-    const allowed=['application/pdf','image/jpeg','image/png','image/gif','image/webp'];
-    if(!allowed.includes(file.type)){setParseMsg("Please upload a PDF or image file.");return;}
-    if(file.size>20*1024*1024){setParseMsg("File too large (max 20MB).");return;}
-    setParsing(true);setParseMsg("Analyzing document with AI…");
+    setParsing(true);setParseMsg("Reading the file...");
     try{
-      const reader=new FileReader();
-      const b64=await new Promise((res,rej)=>{reader.onload=()=>res(reader.result.split(",")[1]);reader.onerror=rej;reader.readAsDataURL(file);});
-      const result=await apiFetch("parse",{method:"POST",body:{fileData:b64,fileType:file.type}});
-      const p=result.parsed;
+      const up=await readUploadFile(file);
+      setParseMsg("Reading the application with AI. This takes a few seconds...");
+      const result=await apiFetch("parse",{method:"POST",body:{fileData:up.data,fileType:up.type}});
+      const p=result.parsed||{};
+      const keep=o=>Object.fromEntries(Object.entries(o||{}).filter(([,v])=>v!==""&&v!=null));
       if(p.app_type)setAppType(p.app_type);
-      if(p.primary)setPrimary(prev=>({...prev,...Object.fromEntries(Object.entries(p.primary).filter(([,v])=>v!==""))}));
-      if(p.cosigner)setCosigner(prev=>({...prev,...Object.fromEntries(Object.entries(p.cosigner).filter(([,v])=>v!==""))}));
-      if(p.business)setBiz(prev=>({...prev,...Object.fromEntries(Object.entries(p.business).filter(([,v])=>v!==""))}));
+      if(p.primary)setPrimary(prev=>({...prev,...keep(p.primary)}));
+      if(p.cosigner)setCosigner(prev=>({...prev,...keep(p.cosigner)}));
+      if(p.business)setBiz(prev=>({...prev,...keep(p.business)}));
       if(p.notes)setNotes(p.notes);
-      setParseMsg("✓ Fields extracted! Please review and correct any errors before submitting.");
-    }catch(ex){setParseMsg("Could not extract data: "+ex.message);}
+      const n=result.filled||0;
+      const check=(result.uncertain||[]).map(parseLabel),missed=(result.dropped||[]).map(parseLabel);
+      let text="✓ Filled in "+n+" field"+(n===1?"":"s")+" from the document. Please review everything before you submit.";
+      if(check.length)text+=" Double-check: "+check.join(", ")+".";
+      if(missed.length)text+=" Could not read: "+missed.join(", ")+".";
+      setParseMsg(text);
+    }catch(ex){setParseMsg("Could not read the document: "+ex.message);}
     finally{setParsing(false);if(parseRef.current)parseRef.current.value="";}
   }
 
   return <div>
     <div style={{background:"#F0F9FF",border:"2px dashed #38BDF8",borderRadius:12,padding:"14px 18px",marginBottom:20}}>
       <div style={{fontWeight:700,color:"#0369A1",fontSize:13,marginBottom:6}}>📎 Auto-Fill from Existing Credit App</div>
-      <div style={{fontSize:12,color:"#0284C7",marginBottom:10}}>Upload a PDF or photo of an existing credit application and we'll pre-fill the form automatically.</div>
+      <div style={{fontSize:12,color:"#0284C7",marginBottom:10}}>Upload a PDF (up to 3 MB) or a photo of an existing credit application and we'll pre-fill the form automatically.</div>
       <div style={{display:"flex",alignItems:"center",gap:12,flexWrap:"wrap"}}>
         <input ref={parseRef} type="file" accept=".pdf,image/*" onChange={handleParseUpload} style={{display:"none"}} id="parse-upload"/>
         <label htmlFor="parse-upload" style={{padding:"8px 18px",background:parsing?"#94A3B8":"#0EA5E9",color:"#fff",borderRadius:8,fontWeight:700,fontSize:13,cursor:parsing?"not-allowed":"pointer",display:"inline-block"}}>
@@ -1489,6 +1492,7 @@ function AdminPortal({user,onLogout}){
       {tab==="getready"&&<GetReadyAdmin onOpenDeal={dn=>{const d=deals.find(x=>x.deal_number===dn);if(d){setSelTab("car");setSelDeal(d);}else t2("Open that deal from the Pipeline");}}/>}
       {tab==="settings"&&<>
         <h2 style={{margin:"0 0 24px",fontSize:22,fontWeight:800}}>Settings</h2>
+         <AiSettingsCard/>
         <div style={{background:"#fff",borderRadius:14,padding:24,boxShadow:"0 1px 6px rgba(0,0,0,0.07)",marginBottom:20}}><h3 style={{margin:"0 0 20px",fontSize:16,fontWeight:700}}>My Profile</h3><div style={{display:"flex",gap:16,flexWrap:"wrap"}}><Inp half label="Full Name" value={pf.name} onChange={v=>setPF(p=>({...p,name:v}))}/><Inp half label="Email" value={pf.email} onChange={v=>setPF(p=>({...p,email:v}))} type="email"/></div><h4 style={{margin:"8px 0 16px",fontSize:14,fontWeight:700,color:"#374151"}}>Change Password</h4><div style={{display:"flex",gap:16,flexWrap:"wrap"}}><Inp half label="Current Password" value={pf.current_password} onChange={v=>setPF(p=>({...p,current_password:v}))} type="password"/><Inp half label="New Password" value={pf.new_password} onChange={v=>setPF(p=>({...p,new_password:v}))} type="password" hint="Min 8"/><Inp half label="Confirm" value={pf.confirm_password} onChange={v=>setPF(p=>({...p,confirm_password:v}))} type="password"/></div><Btn onClick={async()=>{setL(true);try{await apiFetch("admins",{method:"PUT",body:pf});t2("Profile updated");setPF(p=>({...p,current_password:"",new_password:"",confirm_password:""}));}catch(e){t2(e.message,"error");}finally{setL(false);}}} loading={loading}>Save Changes</Btn></div>
         <div style={{background:"#fff",borderRadius:14,padding:24,boxShadow:"0 1px 6px rgba(0,0,0,0.07)"}}><div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}><h3 style={{margin:0,fontSize:16,fontWeight:700}}>Admin Accounts & Notifications</h3>{user.adminRole!=="fleet_manager"&&<Btn size="sm" onClick={()=>setSAA(true)}>+ Add User</Btn>}</div><p style={{fontSize:13,color:"#6B7280",margin:"0 0 16px"}}>Toggle 🔔 to control who gets emailed on new requests and credit apps.</p><div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",fontSize:14}}><thead><tr style={{color:"#9CA3AF",fontSize:11,textTransform:"uppercase"}}>{["Name","Username","Role","Email","Alerts","Created"].map(h=><th key={h} style={{textAlign:"left",padding:"0 0 10px",fontWeight:600}}>{h}</th>)}</tr></thead><tbody>{admins.map(a=><tr key={a.id} style={{borderTop:"1px solid #F3F4F6"}}><td style={{padding:"12px 0",fontWeight:600}}>{a.name}</td><td style={{padding:"12px 0"}}><code style={{fontSize:12,background:"#F3F4F6",padding:"2px 6px",borderRadius:4}}>{a.username}</code></td><td style={{padding:"12px 0"}}><span style={{fontSize:12,fontWeight:700,padding:"2px 10px",borderRadius:10,background:a.role==="fleet_manager"?"#FEF3C7":"#DBEAFE",color:a.role==="fleet_manager"?"#92400E":"#1E40AF"}}>{a.role==="fleet_manager"?"Fleet Manager":"Admin"}</span></td><td style={{padding:"12px 0",color:"#6B7280"}}>{a.email}</td><td style={{padding:"12px 0"}}><button onClick={()=>toggleNotify(a)} style={{background:a.notify_email?"#ECFDF5":"#F9FAFB",border:`2px solid ${a.notify_email?"#10B981":"#D1D5DB"}`,borderRadius:8,padding:"4px 12px",cursor:"pointer",fontWeight:700,fontSize:12,color:a.notify_email?"#065F46":"#9CA3AF"}}>{a.notify_email?"🔔 On":"🔕 Off"}</button></td><td style={{padding:"12px 0",color:"#9CA3AF",fontSize:12}}>{a.created_at?.split("T")[0]}</td></tr>)}</tbody></table></div></div>
         {saa&&<Modal title="Add User" onClose={()=>setSAA(false)}><Inp label="Role" value={na.role||"Admin"} onChange={v=>setNA(p=>({...p,role:v}))} options={["Admin","Fleet Manager"]}/><Inp label="Full Name" value={na.name} onChange={v=>setNA(p=>({...p,name:v}))} required/><Inp label="Username" value={na.username} onChange={v=>setNA(p=>({...p,username:v}))} required/><Inp label="Email" value={na.email} onChange={v=>setNA(p=>({...p,email:v}))} type="email" required/><Inp label="Password" value={na.password} onChange={v=>setNA(p=>({...p,password:v}))} type="password" required hint="Min 8"/><Inp label="Confirm" value={na.confirm_password} onChange={v=>setNA(p=>({...p,confirm_password:v}))} type="password" required/><div style={{marginBottom:16}}><label style={{display:"flex",alignItems:"center",gap:10,cursor:"pointer"}}><input type="checkbox" checked={na.notify_email} onChange={e=>setNA(p=>({...p,notify_email:e.target.checked}))} style={{width:16,height:16}}/><span style={{fontSize:14,fontWeight:600}}>Receive deal notifications</span></label></div><div style={{display:"flex",gap:12,justifyContent:"flex-end"}}><Btn variant="outline" onClick={()=>setSAA(false)}>Cancel</Btn><Btn onClick={addAdmin} loading={loading} disabled={!na.username||!na.email||na.password.length<8||na.password!==na.confirm_password}>Create Admin</Btn></div></Modal>}
@@ -1972,6 +1976,44 @@ function SignupPage({onBack}){
         <button type="button" onClick={onBack} style={{width:"100%",marginTop:12,background:"none",border:"none",cursor:"pointer",color:"#6B7280",fontSize:13,textDecoration:"underline"}}>Back to Login</button>
       </form>}
     </div></div></div>;
+}
+
+// ---------- credit-app auto-fill: field names for messages, and the API key card in Admin > Settings ----------
+const PARSE_LABELS={first_name:"First name",last_name:"Last name",dob:"Date of birth",ssn:"SSN",cell_phone:"Cell phone",work_phone:"Work phone",email:"Email",address:"Address",city:"City",state:"State",zip:"ZIP",housing_status:"Housing status",housing_monthly_pmt:"Housing payment",housing_years:"Years at address",housing_months:"Months at address",prev_address:"Previous address",prev_city:"Previous city",prev_state:"Previous state",prev_zip:"Previous ZIP",prev_years:"Years at previous address",prev_months:"Months at previous address",employer:"Employer",job_title:"Job title",years_on_job:"Years on job",months_on_job:"Months on job",monthly_income:"Monthly income",employment_type:"Employment type",business_name:"Business name",business_type:"Business type",ein:"EIN",business_phone:"Business phone",business_address:"Business address",business_city:"Business city",business_state:"Business state",business_zip:"Business ZIP",years_in_business:"Years in business",annual_revenue:"Annual revenue"};
+function parseLabel(k){const p=String(k).split(".");const f=PARSE_LABELS[p[1]||p[0]]||String(k);return p[0]==="cosigner"?"Co-signer "+f.toLowerCase():f;}
+function AiSettingsCard(){
+  const[st,setSt]=useState(null),[hidden,setHidden]=useState(false);
+  const[key,setKey]=useState(""),[show,setShow]=useState(false),[busy,setBusy]=useState(""),[sure,setSure]=useState(false);
+  const[msg,setMsg]=useState(null);
+  const load=useCallback(async()=>{try{setSt(await apiFetch("parse?action=status"));}catch(e){setHidden(true);}},[]);
+  useEffect(()=>{load();},[load]);
+  if(hidden||!st)return null;
+  async function saveKey(){setBusy("save");setMsg(null);try{const r=await apiFetch("parse?action=save_key",{method:"POST",body:{key:key}});if(r.saved){setKey("");setShow(false);setSt(r.status);setMsg(r.tested?{ok:true,text:"Saved, and it works ("+r.model+")."}:{ok:false,text:"Saved, but: "+r.message});}else{setMsg({ok:false,text:r.message});}}catch(e){setMsg({ok:false,text:e.message});}finally{setBusy("");}}
+  async function test(){setBusy("test");setMsg(null);try{const r=await apiFetch("parse?action=test",{method:"POST",body:{}});setMsg(r.ok?{ok:true,text:"It works. "+r.model+" answered in "+(r.ms/1000).toFixed(1)+" seconds."}:{ok:false,text:r.message});}catch(e){setMsg({ok:false,text:e.message});}finally{setBusy("");}}
+  async function removeKey(){setBusy("remove");setMsg(null);try{setSt(await apiFetch("parse?action=remove_key",{method:"POST",body:{}}));setSure(false);setMsg({ok:true,text:"The key was removed. Auto-fill is off."});}catch(e){setMsg({ok:false,text:e.message});}finally{setBusy("");}}
+  async function pickModel(m){setMsg(null);try{setSt(await apiFetch("parse?action=set_model",{method:"POST",body:{model:m}}));setMsg({ok:true,text:"Model changed."});}catch(e){setMsg({ok:false,text:e.message});}}
+  const lab={display:"block",fontSize:12,fontWeight:700,color:"#374151",margin:"14px 0 4px"};
+  const btn=(primary,off)=>({padding:"10px 18px",borderRadius:8,border:primary?"none":"1.5px solid #D1D5DB",background:off?"#9CA3AF":(primary?"#1D4ED8":"#fff"),color:primary?"#fff":"#374151",fontWeight:700,fontSize:14,cursor:off?"not-allowed":"pointer"});
+  return <div style={{background:"#fff",borderRadius:14,padding:24,boxShadow:"0 1px 6px rgba(0,0,0,0.07)",marginBottom:20}}>
+    <h3 style={{margin:"0 0 4px",fontSize:16,fontWeight:700}}>🤖 Credit-app auto-fill (AI)</h3>
+    <div style={{fontSize:13,color:"#6B7280",marginBottom:12}}>When someone uploads a PDF or photo of a credit application, an AI reads it and fills in the form for them.</div>
+    {st.configured?<span style={{display:"inline-block",background:"#ECFDF5",color:"#047857",fontWeight:800,fontSize:13,padding:"4px 12px",borderRadius:99}}>On</span>:<span style={{display:"inline-block",background:"#FFFBEB",color:"#92400E",fontWeight:800,fontSize:13,padding:"4px 12px",borderRadius:99}}>Off: paste a key below to turn it on</span>}
+    {st.configured&&<div style={{fontSize:14,margin:"10px 0 0"}}>Using <b>{st.provider==="gemini"?"Google Gemini":"Claude"}</b> ({st.model}). Key ending {st.key_hint} {st.source==="env"?"(set in Vercel)":"(saved here)"}.</div>}
+    {st.configured&&st.source==="app"&&st.models&&st.models.length>0&&<div><label style={lab}>Model</label><select value={st.model} onChange={e=>pickModel(e.target.value)} style={{padding:"10px 12px",borderRadius:8,border:"1.5px solid #D1D5DB",fontSize:16,maxWidth:"100%"}}>{st.models.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}</select></div>}
+    <label style={lab}>{st.configured?"Replace the key":"Paste your API key"}</label>
+    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+      <input type={show?"text":"password"} value={key} onChange={e=>setKey(e.target.value)} placeholder="Claude key (sk-ant-...) or Gemini key (AIza...)" autoComplete="off" spellCheck={false} style={{flex:"1 1 260px",minWidth:0,padding:"10px 12px",borderRadius:8,border:"1.5px solid #D1D5DB",fontSize:16,fontFamily:"monospace"}}/>
+      <button type="button" onClick={()=>setShow(v=>!v)} style={btn(false,false)}>{show?"Hide":"Show"}</button>
+      <button type="button" disabled={!key.trim()||!!busy} onClick={saveKey} style={btn(true,!key.trim()||!!busy)}>{busy==="save"?"Testing...":"Save & test"}</button>
+    </div>
+    <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center",marginTop:10}}>
+      {st.configured&&<button type="button" disabled={!!busy} onClick={test} style={btn(false,!!busy)}>{busy==="test"?"Testing...":"Test connection"}</button>}
+      {st.configured&&st.source==="app"&&!sure&&<button type="button" onClick={()=>setSure(true)} style={{...btn(false,false),color:"#B91C1C"}}>Remove key</button>}
+      {sure&&<span style={{fontSize:14,color:"#7F1D1D"}}>Remove the key and turn auto-fill off? <button type="button" disabled={!!busy} onClick={removeKey} style={{...btn(false,false),color:"#B91C1C",marginLeft:6}}>Yes, remove it</button> <button type="button" onClick={()=>setSure(false)} style={btn(false,false)}>Keep it</button></span>}
+    </div>
+    {msg&&<div style={{marginTop:12,padding:"10px 14px",borderRadius:10,fontSize:14,background:msg.ok?"#F0FDF4":"#FEF2F2",border:"1px solid "+(msg.ok?"#BBF7D0":"#FECACA"),color:msg.ok?"#166534":"#991B1B"}}>{msg.text}</div>}
+    <div style={{fontSize:12,color:"#6B7280",marginTop:16,lineHeight:1.5}}>Get a key: Claude Console (platform.claude.com) &gt; API keys, or Google AI Studio &gt; Get API key. The key is kept privately on the server and is never shown again (only its last 4 characters). Credit applications contain SSNs and incomes, and they are sent to the AI company to be read. Anthropic says it does not train its models on API data by default. If you use Gemini, use a key from a project with billing turned on (paid tier), because Google can use free-tier content to improve its products.</div>
+  </div>;
 }
 
 function InstallApp(){
