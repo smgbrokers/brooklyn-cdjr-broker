@@ -26,7 +26,7 @@ const TOOL = 'record_credit_application'
 
 // ---------------------------------------------------------------- settings (the key an admin pastes)
 let _settings = null
-export function _resetForTests() { _settings = null; _hits.clear() }
+export function _resetForTests() { _settings = null; _hits.clear(); _claudeMode = 'forced' }
 async function readSettings(force) {
   if (!force && _settings && Date.now() - _settings.at < 10000) return _settings.val
   let val = null
@@ -104,6 +104,28 @@ const PROMPT = [
 const JSON_HINT = String.fromCharCode(10) + 'Answer with one JSON object with exactly these keys: app_type, primary, cosigner, business, notes, uncertain. primary and cosigner have the keys ' + APPLICANT.join(', ') + '. business has the keys ' + BUSINESS.join(', ') + '. uncertain is a list of strings.'
 const TEST_TASK = { claudeContent: [{ type: 'text', text: 'Reply with the single word OK.' }], geminiParts: [{ text: 'Reply with the single word OK.' }], maxTokens: 20 }
 
+// What we send for a document (the same for a real upload and for the built-in test)
+function buildTask(mime, data) {
+  const media = { type: mime === 'application/pdf' ? 'document' : 'image', source: { type: 'base64', media_type: mime, data } }
+  return {
+    schema: buildSchema(false), schemaUpper: buildSchema(true), maxTokens: 4096,
+    claudeContent: [media, { type: 'text', text: PROMPT }],
+    claudeTextContent: [media, { type: 'text', text: PROMPT + JSON_HINT + ' Return only the JSON object, with no other text.' }],
+    geminiParts: [{ inlineData: { mimeType: mime, data } }, { text: PROMPT + JSON_HINT }]
+  }
+}
+// A tiny made-up credit application (no real person), used by Save and Test connection to prove documents can be read
+function samplePdf() {
+  const lines = ['CREDIT APPLICATION', 'First name: Jane    Last name: Sample', 'Date of birth: 04/09/1985', 'Cell phone: 718-555-0100', 'Monthly income: 4000 dollars']
+  const stream = 'BT /F1 14 Tf 50 740 Td 20 TL ' + lines.map(t => '(' + t + ') Tj T*').join(' ') + ' ET'
+  const objs = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>', '<< /Length ' + stream.length + ' >>\nstream\n' + stream + '\nendstream', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']
+  let out = '%PDF-1.4\n'; const offs = []
+  objs.forEach((o, i) => { offs.push(out.length); out += (i + 1) + ' 0 obj\n' + o + '\nendobj\n' })
+  const xref = out.length
+  out += 'xref\n0 ' + (objs.length + 1) + '\n0000000000 65535 f \n' + offs.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('') + 'trailer\n<< /Size ' + (objs.length + 1) + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n'
+  return Buffer.from(out, 'latin1').toString('base64')
+}
+
 // ---------------------------------------------------------------- talking to the AI companies
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const retryMs = () => (process.env.PARSE_RETRY_MS !== undefined ? Number(process.env.PARSE_RETRY_MS) : 900)
@@ -143,17 +165,40 @@ function classifyGemini(status, j) {
   if (status >= 500 || st === 'UNAVAILABLE' || st === 'DEADLINE_EXCEEDED') return 'busy'
   return 'other'
 }
-async function claudeCall(cfg, model, task) {
-  const body = { model, max_tokens: task.maxTokens || 4096, messages: [{ role: 'user', content: task.claudeContent }] }
-  if (task.schema) { body.tools = [{ name: TOOL, description: 'Record what is written on the credit application.', input_schema: task.schema }]; body.tool_choice = { type: 'tool', name: TOOL } }
-  const r = await postJson('https://api.anthropic.com/v1/messages', { 'x-api-key': cfg.key, 'anthropic-version': '2023-06-01' }, body)
-  if (r.status !== 200) return { ok: false, kind: classifyClaude(r.status, r.json), status: r.status, detail: msgOf(r.json) }
-  const blocks = Array.isArray(r.json.content) ? r.json.content : []
-  if (task.schema) {
-    const tu = blocks.find(b => b && b.type === 'tool_use' && b.input && typeof b.input === 'object')
-    return tu ? { ok: true, value: tu.input } : { ok: false, kind: 'unreadable', detail: 'no result' }
+let _claudeMode = 'forced'
+const CLAUDE_MODES = ['forced', 'auto', 'text']
+function claudeBody(model, task, mode) {
+  const body = { model, max_tokens: task.maxTokens || 4096, messages: [{ role: 'user', content: mode === 'text' ? task.claudeTextContent : task.claudeContent }] }
+  if (mode === 'forced' || mode === 'auto') {
+    body.tools = [{ name: TOOL, description: 'Record what is written on the credit application.', input_schema: task.schema }]
+    body.tool_choice = mode === 'forced' ? { type: 'tool', name: TOOL } : { type: 'auto' }
+    if (mode === 'auto') body.system = 'Record your answer by calling the ' + TOOL + ' tool. Do not reply in plain text.'
   }
-  return { ok: true, text: blocks.filter(b => b && b.type === 'text').map(b => b.text).join('') }
+  return body
+}
+async function claudeCall(cfg, model, task) {
+  const send = body => postJson('https://api.anthropic.com/v1/messages', { 'x-api-key': cfg.key, 'anthropic-version': '2023-06-01' }, body)
+  if (!task.schema) {   // a plain question (the connection test)
+    const r = await send(claudeBody(model, task, 'plain'))
+    if (r.status !== 200) return { ok: false, kind: classifyClaude(r.status, r.json), status: r.status, detail: msgOf(r.json) }
+    const blocks = Array.isArray(r.json.content) ? r.json.content : []
+    return { ok: true, text: blocks.filter(b => b && b.type === 'text').map(b => b.text).join('') }
+  }
+  const notes = []; let lastStatus = 0
+  for (const mode of CLAUDE_MODES.slice(Math.max(0, CLAUDE_MODES.indexOf(_claudeMode)))) {
+    const r = await send(claudeBody(model, task, mode))
+    if (r.status === 200) {
+      const blocks = Array.isArray(r.json.content) ? r.json.content : []
+      const tu = blocks.find(b => b && b.type === 'tool_use' && b.input && typeof b.input === 'object')
+      const value = tu ? tu.input : parseJsonLoose(blocks.filter(b => b && b.type === 'text').map(b => b.text).join(''))
+      if (value && typeof value === 'object') { _claudeMode = mode; return { ok: true, value } }
+      notes.push(mode + ': the answer had no result in it'); continue
+    }
+    const kind = classifyClaude(r.status, r.json)
+    if (kind !== 'other') return { ok: false, kind, status: r.status, detail: msgOf(r.json) }   // a bad key, no credits, busy... a simpler request would not help
+    notes.push(mode + ': ' + msgOf(r.json)); lastStatus = r.status
+  }
+  return { ok: false, kind: notes.every(n => /no result/.test(n)) ? 'unreadable' : 'other', status: lastStatus, detail: notes.join(' | ').slice(0, 400) }
 }
 async function geminiCall(cfg, model, task, withSchema) {
   const gc = { temperature: 0, maxOutputTokens: 4096 }
@@ -377,16 +422,13 @@ export default async function handler(req, res) {
   if (!cfg) return err(res, FRIENDLY.nokey, 503)
   if (tooMany(session.role + ':' + session.user_id + ':' + (session.broker_user_id || ''))) return err(res, 'That is a lot of uploads in an hour. Please try again a little later, or fill the form in by hand.', 429)
 
-  const isPdf = mime === 'application/pdf'
-  const task = {
-    schema: buildSchema(false), schemaUpper: buildSchema(true), maxTokens: 4096,
-    claudeContent: [{ type: isPdf ? 'document' : 'image', source: { type: 'base64', media_type: mime, data } }, { type: 'text', text: PROMPT }],
-    geminiParts: [{ inlineData: { mimeType: mime, data } }, { text: PROMPT + JSON_HINT }]
-  }
+  const task = buildTask(mime, data)
   const r = await runTask(cfg, task)
   if (!r.ok) {
-    console.error('credit-app read failed:', cfg.provider, r.kind, r.status || '')   // never the document or the answer
-    return err(res, FRIENDLY[r.kind] || FRIENDLY.other, HTTP[r.kind] || 502)
+    const why = String(r.detail || '').replace(/\s+/g, ' ').slice(0, 300)
+    console.error('credit-app read failed:', cfg.provider, r.kind, r.status || '', why)   // the AI company's reason only, never the document or the answer
+    const extra = session.role === 'admin' && why ? ' (Details for admins: ' + why + ')' : ''
+    return err(res, (FRIENDLY[r.kind] || FRIENDLY.other) + extra, HTTP[r.kind] || 502)
   }
   const out = normalize(r.value)
   if (out.filled === 0) return err(res, 'We could not find any applicant details in that file. Please check that it is a credit application, or fill the form in by hand.', 422)
@@ -416,8 +458,9 @@ async function adminAction(req, res, action) {
     if (!t.ok && t.kind === 'key') return ok(res, { saved: false, message: 'The AI company rejected that key. Check that you copied all of it and that it is switched on.' })
     await writeSettings({ provider: d.provider, key: d.key, model: '', by: (me && me.name) || null })
     const status = await statusView()
-    if (t.ok) return ok(res, { saved: true, tested: true, model: t.model, status })
-    return ok(res, { saved: true, tested: false, message: adminMsg(t), status })
+    if (!t.ok) return ok(res, { saved: true, tested: false, message: adminMsg(t), status })
+    const dt = await runTask({ provider: d.provider, key: d.key, model: '' }, buildTask('application/pdf', samplePdf()))
+    return ok(res, { saved: true, tested: true, model: t.model, documents: dt.ok, message: dt.ok ? '' : 'The key works, but reading a sample credit application failed: ' + adminMsg(dt), status })
   }
 
   if (req.method === 'POST' && action === 'test') {
@@ -425,8 +468,10 @@ async function adminAction(req, res, action) {
     if (!cfg) return ok(res, { ok: false, message: 'There is no key yet. Paste one above.' })
     const t0 = Date.now()
     const t = await runTask(cfg, TEST_TASK)
-    if (t.ok) return ok(res, { ok: true, provider: cfg.provider, model: t.model, ms: Date.now() - t0 })
-    return ok(res, { ok: false, kind: t.kind, message: adminMsg(t) })
+    if (!t.ok) return ok(res, { ok: false, kind: t.kind, message: adminMsg(t) })
+    const ms = Date.now() - t0
+    const dt = await runTask(cfg, buildTask('application/pdf', samplePdf()))
+    return ok(res, { ok: true, provider: cfg.provider, model: t.model, ms, documents: dt.ok, message: dt.ok ? '' : 'The key works, but reading a sample credit application failed: ' + adminMsg(dt) })
   }
 
   if (req.method === 'POST' && action === 'set_model') {
