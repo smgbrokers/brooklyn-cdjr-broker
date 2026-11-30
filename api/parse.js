@@ -10,7 +10,7 @@ import supabase from './_db.js'
 
 // The fields of the Credit Application form. These names must match the form exactly.
 const APPLICANT = ['first_name', 'last_name', 'dob', 'ssn', 'cell_phone', 'work_phone', 'email', 'address', 'city', 'state', 'zip', 'housing_status', 'housing_monthly_pmt', 'housing_years', 'housing_months', 'prev_address', 'prev_city', 'prev_state', 'prev_zip', 'prev_years', 'prev_months', 'employer', 'job_title', 'years_on_job', 'months_on_job', 'monthly_income', 'employment_type']
-const BUSINESS = ['business_name', 'business_type', 'ein', 'business_phone', 'business_address', 'business_city', 'business_state', 'business_zip', 'years_in_business', 'annual_revenue']
+const BUSINESS = ['business_name', 'business_type', 'ein', 'business_phone', 'business_address', 'business_city', 'business_state', 'business_zip', 'years_in_business', 'annual_revenue', 'signer_title']
 const APP_TYPES = ['individual', 'individual_cosigner', 'business', 'business_cosigner']
 
 const BUCKET = 'deal-docs'
@@ -94,6 +94,7 @@ const PROMPT = [
   '- app_type: individual by default. individual_cosigner if a co-signer section has information. business if it is an application for a company (business name or EIN filled in). business_cosigner for a business with a co-signer or guarantor.',
   '- For a BUSINESS application that also lists a guarantor, co-signer or co-applicant, put that person in cosigner. The authorized signer of the business is not needed, so leave primary empty in that case.',
   '- dob as YYYY-MM-DD (04/09/85 means 1985-04-09). ssn as XXX-XX-XXXX. state as a 2-letter code. zip as 5 digits.',
+  '- business.signer_title is the job title of the person who signs for the business (for example President, Owner, CEO). Leave it empty if the form does not show one.',
   '- housing_status must be exactly one of: Rent, Mortgage, Own Outright, Lives with Relatives (or empty).',
   '- employment_type must be exactly one of: Full-Time, Part-Time, Self-Employed, Retired, Other (or empty).',
   '- housing_monthly_pmt and monthly_income are dollars per MONTH, written as a number. If the form shows annual, weekly or every-two-weeks pay, convert it to monthly and say so in notes.',
@@ -346,7 +347,7 @@ function normBusiness(o) {
   o = o && typeof o === 'object' ? o : {}
   const a = {}, dropped = []
   for (const k of BUSINESS) a[k] = clean(o[k])
-  for (const k of ['business_name', 'business_type', 'business_address', 'business_city']) a[k] = smartCase(a[k])
+  for (const k of ['business_name', 'business_type', 'business_address', 'business_city', 'signer_title']) a[k] = smartCase(a[k])
   const fix = (k, fn) => { if (!a[k]) return; const v = fn(a[k]); if (v === '') dropped.push(k); a[k] = v }
   fix('ein', normEin); fix('business_phone', normPhone); fix('business_state', normState); fix('business_zip', normZip)
   fix('years_in_business', v => whole(v, 200)); fix('annual_revenue', v => money(v, 100000000000))
@@ -357,11 +358,12 @@ function normalize(raw) {
   raw = raw && typeof raw === 'object' ? raw : {}
   const p = normApplicant(raw.primary), c = normApplicant(raw.cosigner), b = normBusiness(raw.business)
   const some = (o, keys) => keys.some(k => o[k] !== '')
-  const hasCo = some(c.a, APPLICANT), hasBiz = some(b.a, BUSINESS)
+  const hasCo = some(c.a, APPLICANT), hasBiz = some(b.a, BUSINESS.filter(k => k !== 'signer_title'))
   const label = APP_TYPES.includes(raw.app_type) ? raw.app_type : ''
   const isBiz = hasBiz || label.indexOf('business') === 0
   const app_type = (isBiz ? 'business' : 'individual') + (hasCo ? '_cosigner' : '')
-  if (app_type === 'business_cosigner') { for (const k of APPLICANT) p.a[k] = ''; p.dropped.length = 0 }   // the form only asks for the guarantor
+  if (app_type === 'business_cosigner') { for (const k of APPLICANT) p.a[k] = ''; p.dropped.length = 0 }
+  if (app_type !== 'business') b.a.signer_title = ''   // the title is only asked on a business application with no guarantor   // the form only asks for the guarantor
   const count = o => Object.values(o).filter(v => v !== '').length
   const filled = count(p.a) + (hasCo ? count(c.a) : 0) + (isBiz ? count(b.a) : 0)
   const valid = new Set([...APPLICANT.map(k => 'primary.' + k), ...(hasCo ? APPLICANT.map(k => 'cosigner.' + k) : []), ...(isBiz ? BUSINESS.map(k => 'business.' + k) : [])])

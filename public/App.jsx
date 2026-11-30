@@ -22,7 +22,7 @@ function validatePhone(v){return v===''||/^[\d\s\-\(\)\+\.]{7,15}$/.test(v);}
 function CreditAppForm({onSubmit,onCancel,loading}){
   const[appType,setAppType]=useState("individual");
   const emptyApplicant=()=>({first_name:"",last_name:"",cell_phone:"",work_phone:"",email:"",dob:"",ssn:"",address:"",city:"",state:"",zip:"",housing_status:"",housing_years:"",housing_months:"",housing_monthly_pmt:"",prev_address:"",prev_city:"",prev_state:"",prev_zip:"",prev_years:"",prev_months:"",employer:"",job_title:"",years_on_job:"",months_on_job:"",monthly_income:"",employment_type:""});
-  const emptyBiz=()=>({business_name:"",business_type:"",ein:"",business_phone:"",business_address:"",business_city:"",business_state:"",business_zip:"",years_in_business:"",annual_revenue:""});
+  const emptyBiz=()=>({business_name:"",business_type:"",ein:"",business_phone:"",business_address:"",business_city:"",business_state:"",business_zip:"",years_in_business:"",annual_revenue:"",signer_title:""});
   const[primary,setPrimary]=useState(emptyApplicant());
   const[cosigner,setCosigner]=useState(emptyApplicant());
   const[biz,setBiz]=useState(emptyBiz());
@@ -52,14 +52,14 @@ function CreditAppForm({onSubmit,onCancel,loading}){
   const[errors,setErrors]=useState({});
   const[submitted,setSubmitted]=useState(false);
   const isBiz=appType==="business"||appType==="business_cosigner";
-  const hasCosigner=appType==="individual_cosigner"||appType==="business_cosigner"; const isBizCo=appType==="business_cosigner";
+  const hasCosigner=appType==="individual_cosigner"||appType==="business_cosigner"; const isBizCo=appType==="business_cosigner"; const isSolo=appType==="business";
   const EP=(f,v)=>setPrimary(p=>({...p,[f]:v}));
   const EC=(f,v)=>setCosigner(p=>({...p,[f]:v}));
   const EB=(f,v)=>setBiz(p=>({...p,[f]:v}));
   const showPrevAddress=(a)=>{const y=parseInt(a.housing_years)||0;const m=parseInt(a.housing_months)||0;return(y*12+m)<24;};
-  function validateApplicant(a,prefix){const e={};if(!a.first_name)e[prefix+"first_name"]="Required";if(!a.last_name)e[prefix+"last_name"]="Required";if(!a.ssn)e[prefix+"ssn"]="Required";else if(!validateSSN(a.ssn))e[prefix+"ssn"]="Must be 9 digits (XXX-XX-XXXX)";if(!a.dob)e[prefix+"dob"]="Required";else if(!validateDOB(a.dob))e[prefix+"dob"]="Valid date required (must be 18-100)";if(a.cell_phone&&!validatePhone(a.cell_phone))e[prefix+"cell_phone"]="Invalid phone";if(a.work_phone&&!validatePhone(a.work_phone))e[prefix+"work_phone"]="Invalid phone";if(a.email&&!validateEmail(a.email))e[prefix+"email"]="Invalid email";return e;}
-  function validate(){let e=isBizCo?{}:{...validateApplicant(primary,"p_")};if(hasCosigner){e={...e,...validateApplicant(cosigner,"c_")};}if(isBiz&&!biz.business_name)e.biz_business_name="Required";return e;}
-  function handleSubmit(){setSubmitted(true);const e=validate();setErrors(e);if(Object.keys(e).length>0)return;onSubmit({app_type:appType,primary:isBizCo?cosigner:primary,cosigner:isBizCo?null:(hasCosigner?cosigner:null),business:isBiz?biz:null,notes,id_file:idFile,worksheet:wsFile});}
+  function validateApplicant(a,prefix,lenient){const e={};if(!a.first_name)e[prefix+"first_name"]="Required";if(!a.last_name)e[prefix+"last_name"]="Required";if(!a.ssn){if(!lenient)e[prefix+"ssn"]="Required";}else if(!validateSSN(a.ssn))e[prefix+"ssn"]="Must be 9 digits (XXX-XX-XXXX)";if(!a.dob){if(!lenient)e[prefix+"dob"]="Required";}else if(!validateDOB(a.dob))e[prefix+"dob"]="Valid date required (must be 18-100)";if(a.cell_phone&&!validatePhone(a.cell_phone))e[prefix+"cell_phone"]="Invalid phone";if(a.work_phone&&!validatePhone(a.work_phone))e[prefix+"work_phone"]="Invalid phone";if(a.email&&!validateEmail(a.email))e[prefix+"email"]="Invalid email";return e;}
+  function validate(){let e=isBizCo?{}:{...validateApplicant(primary,"p_",isSolo)};if(hasCosigner){e={...e,...validateApplicant(cosigner,"c_")};}if(isBiz&&!biz.business_name)e.biz_business_name="Required";if(isSolo&&!String(biz.signer_title||"").trim())e.biz_signer_title="Required";return e;}
+  function handleSubmit(){setSubmitted(true);const e=validate();setErrors(e);if(Object.keys(e).length>0)return;onSubmit({app_type:appType,primary:isBizCo?cosigner:primary,cosigner:isBizCo?null:(hasCosigner?cosigner:null),business:isBiz?(isSolo?biz:{...biz,signer_title:""}):null,notes,id_file:idFile,worksheet:wsFile});}
   useEffect(()=>{if(submitted)setErrors(validate());},[primary,cosigner,biz,submitted]);
   const SHP=(k)=>submitted?errors["p_"+k]:undefined;
   const SHC=(k)=>submitted?errors["c_"+k]:undefined;
@@ -70,12 +70,13 @@ function CreditAppForm({onSubmit,onCancel,loading}){
     const showPrev=showPrevAddress(data);
     return <div style={{background:prefix==="co"?"#F8FAFC":"transparent",borderRadius:prefix==="co"?12:0,padding:prefix==="co"?"16px 16px 8px":0,border:prefix==="co"?"1.5px solid #E5E7EB":"none",marginBottom:16}}>
       {label&&<div style={{fontWeight:700,color:"#1D4ED8",fontSize:13,marginBottom:12,display:"flex",alignItems:"center",gap:8}}><span style={{background:"#DBEAFE",borderRadius:6,padding:"2px 10px"}}>{label}</span></div>}
-      <h4 style={{margin:"0 0 12px",color:"#374151",fontSize:13,fontWeight:700,textTransform:"uppercase",letterSpacing:"0.05em",borderBottom:"2px solid #F3F4F6",paddingBottom:6}}>Personal Information</h4>
+      <h4 style={{margin:"0 0 12px",color:"#374151",fontSize:13,fontWeight:700,textTransform:"uppercase",letterSpacing:"0.05em",borderBottom:"2px solid #F3F4F6",paddingBottom:6}}>{isSolo&&prefix==="pri"?"Authorized Signer Information":"Personal Information"}</h4>
       <div style={row}>
         <Inp half label="First Name" value={data.first_name} onChange={v=>onChange("first_name",v)} required error={SHfn("first_name")}/>
         <Inp half label="Last Name" value={data.last_name} onChange={v=>onChange("last_name",v)} required error={SHfn("last_name")}/>
-        <Inp half label="Date of Birth" value={data.dob} onChange={v=>onChange("dob",v)} type="date" required error={SHfn("dob")} hint="Must be 18+"/>
-        <Inp half label="Social Security Number" value={data.ssn} onChange={v=>onChange("ssn",v)} required placeholder="XXX-XX-XXXX" error={SHfn("ssn")} hint="Full 9-digit SSN"/>
+         {isSolo&&prefix==="pri"&&<Inp label="Title" value={biz.signer_title} onChange={v=>EB("signer_title",v)} required placeholder="e.g. President" error={SHB("signer_title")}/>}
+        <Inp half label="Date of Birth" value={data.dob} onChange={v=>onChange("dob",v)} type="date" required={!(isSolo&&prefix==="pri")} error={SHfn("dob")} hint="Must be 18+"/>
+        <Inp half label="Social Security Number" value={data.ssn} onChange={v=>onChange("ssn",v)} required={!(isSolo&&prefix==="pri")} placeholder="XXX-XX-XXXX" error={SHfn("ssn")} hint="Full 9-digit SSN"/>
         <Inp half label="Cell Phone" value={data.cell_phone} onChange={v=>onChange("cell_phone",v)} placeholder="718-555-0000" error={SHfn("cell_phone")}/>
         <Inp half label="Work Phone" value={data.work_phone} onChange={v=>onChange("work_phone",v)} placeholder="718-555-0000" error={SHfn("work_phone")}/>
         <Inp label="Email Address" value={data.email} onChange={v=>onChange("email",v)} type="email" placeholder="customer@email.com" error={SHfn("email")}/>
@@ -143,7 +144,7 @@ function CreditAppForm({onSubmit,onCancel,loading}){
 
   return <div>
     <div style={{background:"#F0F9FF",border:"2px dashed #38BDF8",borderRadius:12,padding:"14px 18px",marginBottom:20}}>
-      <div style={{fontWeight:700,color:"#0369A1",fontSize:13,marginBottom:6}}>📎 Auto-Fill from Existing Credit App</div>
+      <div style={{fontWeight:700,color:"#0369A1",fontSize:13,marginBottom:6}}>📎 Auto-Fill from Existing Credit App <span style={{color:"#DC2626",fontWeight:800,marginLeft:6}}>(Please Select APPLICATION TYPE prior to uploading)</span></div>
       <div style={{fontSize:12,color:"#0284C7",marginBottom:10}}>Upload a PDF (up to 3 MB) or a photo of an existing credit application and we'll pre-fill the form automatically.</div>
       <div style={{display:"flex",alignItems:"center",gap:12,flexWrap:"wrap"}}>
         <input ref={parseRef} type="file" accept=".pdf,image/*" onChange={handleParseUpload} style={{display:"none"}} id="parse-upload"/>
@@ -1979,7 +1980,7 @@ function SignupPage({onBack}){
 }
 
 // ---------- credit-app auto-fill: field names for messages, and the API key card in Admin > Settings ----------
-const PARSE_LABELS={first_name:"First name",last_name:"Last name",dob:"Date of birth",ssn:"SSN",cell_phone:"Cell phone",work_phone:"Work phone",email:"Email",address:"Address",city:"City",state:"State",zip:"ZIP",housing_status:"Housing status",housing_monthly_pmt:"Housing payment",housing_years:"Years at address",housing_months:"Months at address",prev_address:"Previous address",prev_city:"Previous city",prev_state:"Previous state",prev_zip:"Previous ZIP",prev_years:"Years at previous address",prev_months:"Months at previous address",employer:"Employer",job_title:"Job title",years_on_job:"Years on job",months_on_job:"Months on job",monthly_income:"Monthly income",employment_type:"Employment type",business_name:"Business name",business_type:"Business type",ein:"EIN",business_phone:"Business phone",business_address:"Business address",business_city:"Business city",business_state:"Business state",business_zip:"Business ZIP",years_in_business:"Years in business",annual_revenue:"Annual revenue"};
+const PARSE_LABELS={first_name:"First name",last_name:"Last name",dob:"Date of birth",ssn:"SSN",cell_phone:"Cell phone",work_phone:"Work phone",email:"Email",address:"Address",city:"City",state:"State",zip:"ZIP",housing_status:"Housing status",housing_monthly_pmt:"Housing payment",housing_years:"Years at address",housing_months:"Months at address",prev_address:"Previous address",prev_city:"Previous city",prev_state:"Previous state",prev_zip:"Previous ZIP",prev_years:"Years at previous address",prev_months:"Months at previous address",employer:"Employer",job_title:"Job title",years_on_job:"Years on job",months_on_job:"Months on job",monthly_income:"Monthly income",employment_type:"Employment type",business_name:"Business name",business_type:"Business type",ein:"EIN",business_phone:"Business phone",business_address:"Business address",business_city:"Business city",business_state:"Business state",business_zip:"Business ZIP",years_in_business:"Years in business",annual_revenue:"Annual revenue",signer_title:"Authorized signer title"};
 function parseLabel(k){const p=String(k).split(".");const f=PARSE_LABELS[p[1]||p[0]]||String(k);return p[0]==="cosigner"?"Co-signer "+f.toLowerCase():f;}
 function AiSettingsCard(){
   const[st,setSt]=useState(null),[hidden,setHidden]=useState(false);

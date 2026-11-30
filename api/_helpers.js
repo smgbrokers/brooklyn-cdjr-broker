@@ -186,14 +186,15 @@ export function generateCreditAppHtml(app, deal, broker) {
   const field = (label, val) => val ? `<div class="field"><label>${label}</label><span>${val}</span></div>` : '';
   const fieldFull = (label, val) => val ? `<div class="field full"><label>${label}</label><span>${val}</span></div>` : '';
 
-  const applicantHtml = (a, title) => {
+  const applicantHtml = (a, title, opts) => {
     if (!a) return '';
     const showPrev = showPrevAddr(a);
     return `
     ${title ? `<div class="applicant-label">${title}</div>` : ''}
-    <div class="section"><div class="st">Personal Information</div><div class="grid">
+    <div class="section"><div class="st">${opts && opts.heading ? opts.heading : 'Personal Information'}</div><div class="grid">
       ${field('First Name', a.first_name)}
       ${field('Last Name', a.last_name)}
+      ${opts && opts.signerTitle ? field('Title', opts.signerTitle) : ''}
       ${field('Date of Birth', a.dob)}
       ${field('SSN', a.ssn ? 'XXX-XX-' + String(a.ssn).slice(-4) : '')}
       ${field('Cell Phone', a.cell_phone)}
@@ -268,7 +269,7 @@ export function generateCreditAppHtml(app, deal, broker) {
     <div class="item"><label>Stock # / MSRP</label><span>${deal.stock_num || ''} / ${deal.msrp || ''}</span></div>
   </div>
   ${bizHtml}
-  ${applicantHtml(primary, hasCosigner ? (guarantorOnly ? 'Cosigner / Personal Guarantor' : (isBiz ? 'Authorized Signer / Primary' : 'Primary Applicant')) : null)}
+  ${applicantHtml(primary, hasCosigner ? (guarantorOnly ? 'Cosigner / Personal Guarantor' : (isBiz ? 'Authorized Signer / Primary' : 'Primary Applicant')) : null, appType === 'business' ? { heading: 'Authorized Signer Information', signerTitle: business && business.signer_title } : null)}
   ${hasCosigner && !guarantorOnly ? '<div class="cosigner-block">' + applicantHtml(cosigner, 'Co-Signer') + '</div>' : ''}
   ${app.notes ? `<div class="section"><div class="st">Notes</div><div class="grid"><div class="field full"><span>${app.notes}</span></div></div></div>` : ''}
   <div class="footer">Brooklyn CDJR Broker Portal &nbsp;|&nbsp; Generated ${new Date().toISOString()}</div>

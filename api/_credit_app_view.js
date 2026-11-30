@@ -62,7 +62,13 @@ export function buildSections(app) {
   // Older applications keep both sections exactly as they were submitted.
   if (type === 'business_cosigner' && !co) sections.push(...applicantSections(app, 'Cosigner / Personal Guarantor'))
   else {
-    sections.push(...applicantSections(app, isBiz ? 'Authorized Signer' : (hasCo ? 'Applicant' : '')))
+    const main = applicantSections(app, isBiz ? 'Authorized Signer' : (hasCo ? 'Applicant' : ''))
+    if (type === 'business' && main[0]) {   // a business on its own: the person is the authorized signer
+      main[0].title = 'Authorized Signer Information'
+      const at = main[0].fields.findIndex(f => f[0] === 'Last Name')
+      if (biz && biz.signer_title) main[0].fields.splice(at < 0 ? main[0].fields.length : at + 1, 0, ['Title', biz.signer_title])
+    }
+    sections.push(...main)
     if (hasCo && co) sections.push(...applicantSections(co, 'Co-Signer'))
   }
   if (app.notes) sections.push({ title: 'Notes', fields: [['Notes', app.notes, true]] })
