@@ -2108,11 +2108,12 @@ function AcctCbWhat({c}){return <div style={{fontSize:12,color:'#374151',marginT
 const acctCbBadge=s=>s==='open'?['To be deducted','#FEE2E2','#991B1B']:s==='partial'?['Partly deducted','#FEF3C7','#92400E']:s==='applied'?['Deducted','#D1FAE5','#065F46']:['Voided','#E5E7EB','#4B5563'];
 
 function AcctChargebackModal({brokers,presets,brokerId,onClose,onSaved}){
-  const[b,setB]=useState(brokerId?String(brokerId):''),[amt,setAmt]=useState(''),[desc,setDesc]=useState(''),[note,setNote]=useState(''),[deal,setDeal]=useState(''),[dq,setDq]=useState(''),[deals,setDeals]=useState(null),[busy,setBusy]=useState(false),[msg,setMsg]=useState('');
+  const[b,setB]=useState(brokerId?String(brokerId):''),[amt,setAmt]=useState(''),[desc,setDesc]=useState(''),[note,setNote]=useState(''),[deal,setDeal]=useState(''),[dq,setDq]=useState(''),[doneOnly,setDoneOnly]=useState(false),[deals,setDeals]=useState(null),[busy,setBusy]=useState(false),[msg,setMsg]=useState('');
   useEffect(()=>{setDeals(null);if(!b)return;let live=true;apiFetch('admins?action=acct_broker_deals&broker_id='+b).then(r=>{if(live)setDeals(r.items);}).catch(e=>{if(live){setDeals([]);setMsg(e.message);}});return()=>{live=false;};},[b]);
   const picked=(deals||[]).find(x=>x.deal_number===deal);
   const ql=dq.trim().toLowerCase();
-  const match=(deals||[]).filter(x=>!ql||[x.deal_number,x.customer_name,x.vehicle_desc,x.stock_num,x.dms].join(' ').toLowerCase().indexOf(ql)>=0);
+  const doneCount=(deals||[]).filter(x=>x.status==='Completed').length;
+  const match=(deals||[]).filter(x=>!doneOnly||x.status==='Completed').filter(x=>!ql||[x.deal_number,x.customer_name,x.vehicle_desc,x.stock_num,x.dms].join(' ').toLowerCase().indexOf(ql)>=0);
   async function go(){if(!b){setMsg('Choose a broker.');return;}if(!deal){setMsg('Choose the deal this chargeback is for.');return;}setBusy(true);setMsg('');try{const r=await apiFetch('admins?action=acct_chargeback_add',{method:'POST',body:{broker_id:b,amount:amt,description:desc,note:note,deal_number:deal}});onSaved(r);}catch(e){setMsg(e.message);setBusy(false);}}
   const hint={fontSize:12,color:'#6B7280',padding:'6px 2px'};
   return <Modal title='Add chargeback' onClose={onClose}>
@@ -2123,8 +2124,9 @@ function AcctChargebackModal({brokers,presets,brokerId,onClose,onSaved}){
     {!b?<div style={hint}>Choose a broker first.</div>:deals===null?<div style={hint}>Loading this broker's deals...</div>:deals.length===0?<div style={{...hint,color:'#B91C1C'}}>This broker has no deals yet, so there is nothing to charge back.</div>:<div>
       {picked&&<div style={{background:'#ECFDF5',border:'1px solid #A7F3D0',borderRadius:8,padding:'8px 12px',fontSize:13,marginBottom:6}}><b>{'\u2713 Deal #'+picked.deal_number}</b>{picked.customer_name?'  \u00B7  '+picked.customer_name:''}{picked.vehicle_desc?'  \u00B7  '+picked.vehicle_desc:''}</div>}
       <input value={dq} onChange={e=>setDq(e.target.value)} placeholder='Search by deal #, customer, vehicle or stock #' aria-label='Search deals' style={acctInput}/>
+      <label style={{display:'flex',alignItems:'center',gap:8,fontSize:13,color:'#374151',cursor:'pointer',margin:'8px 2px 2px'}}><input type='checkbox' checked={doneOnly} onChange={e=>setDoneOnly(e.target.checked)} style={{width:18,height:18}}/>{'Show completed deals only ('+doneCount+')'}</label>
       <div role='radiogroup' aria-label='Deals' style={{maxHeight:200,overflowY:'auto',border:'1.5px solid #E5E7EB',borderRadius:8,marginTop:6}}>
-        {match.length===0?<div style={{...hint,padding:12}}>No deals match that search.</div>:match.slice(0,80).map(x=><button key={x.deal_number} type='button' role='radio' aria-checked={x.deal_number===deal} onClick={()=>setDeal(x.deal_number)} style={{display:'block',width:'100%',textAlign:'left',padding:'8px 12px',border:'none',borderBottom:'1px solid #F3F4F6',background:x.deal_number===deal?'#EFF6FF':'#fff',cursor:'pointer',fontFamily:'inherit'}}>
+        {match.length===0?<div style={{...hint,padding:12}}>{doneOnly&&doneCount===0?'This broker has no completed deals. Untick the box to see all of their deals.':doneOnly&&!ql?'No completed deals.':'No deals match that search.'}</div>:match.slice(0,80).map(x=><button key={x.deal_number} type='button' role='radio' aria-checked={x.deal_number===deal} onClick={()=>setDeal(x.deal_number)} style={{display:'block',width:'100%',textAlign:'left',padding:'8px 12px',border:'none',borderBottom:'1px solid #F3F4F6',background:x.deal_number===deal?'#EFF6FF':'#fff',cursor:'pointer',fontFamily:'inherit'}}>
           <div style={{fontWeight:700,fontSize:14}}>#{x.deal_number} <span style={{fontWeight:500,color:'#6B7280'}}>{x.customer_name}</span></div>
           <div style={{fontSize:12,color:'#6B7280'}}>{[x.vehicle_desc,x.stock_num?'Stock '+x.stock_num:'',x.dms?'DMS #'+x.dms:'',x.status,x.sold_date?'Sold '+acctDay(x.sold_date):''].filter(Boolean).join('  \u00B7  ')}</div></button>)}
       </div>
