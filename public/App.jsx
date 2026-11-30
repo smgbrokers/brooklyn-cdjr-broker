@@ -1836,7 +1836,7 @@ function PriceRowForm({initial,id,onClose,onDone}){
     <div style={{marginTop:16}}><label style={lab}>Price</label>
       <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"stretch"}}>
         <select value={f.base} onChange={e=>set("base",e.target.value)} style={{...inp,width:"auto",minWidth:110,fontWeight:700}}><option value="invoice">Invoice</option><option value="msrp">MSRP</option></select>
-        <button type="button" onClick={()=>set("sign","-")} style={seg(f.sign==="-")}>\u2212 Minus</button>
+        <button type="button" onClick={()=>set("sign","-")} style={seg(f.sign==="-")}>− Minus</button>
         <button type="button" onClick={()=>set("sign","+")} style={seg(f.sign==="+")}>+ Plus</button>
         <div style={{position:"relative",flex:"1 1 130px"}}><span style={{position:"absolute",left:12,top:10,fontSize:16,color:"#6B7280"}}>$</span><input style={{...inp,paddingLeft:26}} inputMode="decimal" value={f.amount} onChange={e=>set("amount",e.target.value)} placeholder="4500"/></div>
       </div>
