@@ -1273,7 +1273,7 @@ function BrokerPortal({broker,onLogout,initialDeals}){
   const[req,setReq]=useState({customer_name:"",customer_phone:"",customer_email:"",notes:""});
   const[profForm,setPF]=useState({contact_name:broker.contact_name||"",email:broker.email||"",phone:broker.phone||""});
   const[pw,setPW]=useState({current_password:"",new_password:"",confirm_password:""});
-  const[filterMake,setFM]=useState(""),[filterTrim,setFT]=useState(""),[sortMSRP,setSM]=useState(""),[colorFilters,setCF]=useState(new Set()),[selectOnly,setSelectOnly]=useState(false);
+  const[filterMake,setFM]=useState(""),[filterTrim,setFT]=useState(""),[sortMSRP,setSM]=useState(""),[colorFilters,setCF]=useState(new Set()),[selectOnly,setSelectOnly]=useState(false),[filterYear,setFY]=useState(""),[filterModel,setFModel]=useState(""),[showSide,setShowSide]=useState(false);
   function t2(msg,type="success"){setToast({msg,type});setTimeout(()=>setToast(null),3500);}
   const loadInv=useCallback(async(quiet)=>{try{setInv(await apiFetch("inventory"));}catch(e){if(quiet!==true)t2(e.message,"error");}},[]);
   const loadDeals=useCallback(async(quiet)=>{try{setDeals(await apiFetch(canManage&&ownerView!=="all"?"deals?owner="+ownerView:"deals"));setDealsReady(true);}catch(e){if(quiet!==true)t2(e.message,"error");}},[ownerView,canManage]);
@@ -1286,10 +1286,30 @@ function BrokerPortal({broker,onLogout,initialDeals}){
   useEffect(()=>{const h=e=>{const d0=e&&e.detail;if(!d0||!d0.deal_number)return;setTab('mydeals');setDealModal({dn:d0.deal_number,tab:d0.tab||'overview'});if(!deals.some(x=>x.deal_number===d0.deal_number)){if(canManage&&ownerView!=='all')setOwnerView('all');else loadDeals(true);}};window.addEventListener('open-deal',h);return()=>window.removeEventListener('open-deal',h);},[deals,loadDeals,canManage,ownerView]);
   const filteredDeals=useMemo(()=>statusTab==="All"?deals:deals.filter(d=>d.status===statusTab),[deals,statusTab]);
   const requestedVins=useMemo(()=>new Set(deals.map(d=>d.vin)),[deals]);
-  const uniqueMakes=useMemo(()=>[...new Set(inv.map(v=>v.year_make_model).filter(Boolean))].sort(),[inv]);
-  const uniqueTrims=useMemo(()=>[...new Set(inv.filter(v=>!filterMake||v.year_make_model===filterMake).map(v=>v.trim).filter(Boolean))].sort(),[inv,filterMake]);
-  const uniqueColors=useMemo(()=>[...new Set(inv.map(v=>v.exterior_color).filter(Boolean))].sort(),[inv]);
-  const filteredInv=useMemo(()=>{let r=[...inv];if(selectOnly)r=r.filter(v=>v.select_inventory);if(search)r=r.filter(v=>v.year_make_model?.toLowerCase().includes(search.toLowerCase())||v.trim?.toLowerCase().includes(search.toLowerCase())||v.exterior_color?.toLowerCase().includes(search.toLowerCase())||v.stock_num?.toLowerCase().includes(search.toLowerCase()));if(filterMake)r=r.filter(v=>v.year_make_model===filterMake);if(filterTrim)r=r.filter(v=>v.trim===filterTrim);if(colorFilters.size>0)r=r.filter(v=>colorFilters.has(v.exterior_color));if(sortMSRP==="high")r.sort((a,b)=>parseFloat((b.msrp||"0").replace(/[^0-9.]/g,""))-parseFloat((a.msrp||"0").replace(/[^0-9.]/g,"")));if(sortMSRP==="low")r.sort((a,b)=>parseFloat((a.msrp||"0").replace(/[^0-9.]/g,""))-parseFloat((b.msrp||"0").replace(/[^0-9.]/g,"")));return r;},[inv,search,filterMake,filterTrim,colorFilters,sortMSRP,selectOnly]);
+  const bMatch=(v,skip)=>{
+    const sk=x=>Array.isArray(skip)?skip.includes(x):skip===x;
+    if(selectOnly&&!v.select_inventory)return false;
+    const p=ymmParts(v.year_make_model);
+    if(!sk("year")&&filterYear&&p.year!==filterYear)return false;
+    if(!sk("make")&&filterMake&&p.make!==filterMake)return false;
+    if(!sk("model")&&filterModel&&p.model!==filterModel)return false;
+    if(!sk("trim")&&filterTrim&&v.trim!==filterTrim)return false;
+    if(!sk("color")&&colorFilters.size>0&&!colorFilters.has(v.exterior_color))return false;
+    if(search){const q=search.toLowerCase();if(!(v.year_make_model?.toLowerCase().includes(q)||v.trim?.toLowerCase().includes(q)||v.exterior_color?.toLowerCase().includes(q)||v.stock_num?.toLowerCase().includes(q)))return false;}
+    return true;
+  };
+  const tally=(skip,get)=>{const m=new Map();for(const v of inv){if(!bMatch(v,skip))continue;const k=get(v);if(!k)continue;m.set(k,(m.get(k)||0)+1);}return m;};
+  const asList=(m,keep)=>{const l=[...m.entries()].map(([name,count])=>({name,count}));for(const k of keep){if(k&&!m.has(k))l.push({name:k,count:0});}return l.sort((x,y)=>y.count-x.count||x.name.localeCompare(y.name));};
+  const sumOf=m=>[...m.values()].reduce((x,y)=>x+y,0);
+  const yearM=tally("year",v=>ymmParts(v.year_make_model).year),makeM=tally(["make","model","trim"],v=>ymmParts(v.year_make_model).make),modelM=tally(["model","trim"],v=>ymmParts(v.year_make_model).model),trimM=tally("trim",v=>v.trim),colorM=tally("color",v=>v.exterior_color);
+  const yearL=asList(yearM,[filterYear]).sort((x,y)=>y.name.localeCompare(x.name)),makeL=asList(makeM,[filterMake]),modelL=asList(modelM,[filterModel]),trimL=asList(trimM,[filterTrim]).sort((x,y)=>x.name.localeCompare(y.name)),colorL=asList(colorM,[...colorFilters]);
+  const filteredInv=useMemo(()=>{let r=inv.filter(v=>bMatch(v,null));if(sortMSRP==="high")r.sort((a,b)=>parseFloat((b.msrp||"0").replace(/[^0-9.]/g,""))-parseFloat((a.msrp||"0").replace(/[^0-9.]/g,"")));if(sortMSRP==="low")r.sort((a,b)=>parseFloat((a.msrp||"0").replace(/[^0-9.]/g,""))-parseFloat((b.msrp||"0").replace(/[^0-9.]/g,"")));return r;},[inv,search,filterYear,filterMake,filterModel,filterTrim,colorFilters,sortMSRP,selectOnly]);
+  const pickMake=m=>{setFM(m);setFModel("");setFT("");};
+  const pickModel=m=>{setFModel(m);setFT("");};
+  const sideActive=[filterYear,filterMake,filterModel].filter(Boolean).length;
+  const anyInvFilter=sideActive>0||!!filterTrim||colorFilters.size>0||!!search||selectOnly;
+  const clearAllInv=()=>{setFY("");setFM("");setFModel("");setFT("");setCF(new Set());setSearch("");setSelectOnly(false);};
+  const invChips=[filterYear&&{k:"y",label:filterYear,off:()=>setFY("")},filterMake&&{k:"m",label:filterMake,off:()=>pickMake("")},filterModel&&{k:"mo",label:filterModel,off:()=>pickModel("")},filterTrim&&{k:"t",label:filterTrim,off:()=>setFT("")},...[...colorFilters].map(c=>({k:"c"+c,label:c,off:()=>toggleColor(c)}))].filter(Boolean);
   function toggleColor(color){setCF(prev=>{const n=new Set(prev);n.has(color)?n.delete(color):n.add(color);return n;});}
   const statusColors={All:"#6B7280",Request:"#3B82F6",Application:"#F59E0B",Approved:"#DC2626",Declined:"#EF4444","All Docs In":"#0D9488","eDocs Sent":"#8B5CF6","Docs Sent":"#8B5CF6","Ready to Pick Up":"#F97316",Completed:"#059669"};
   async function submitReq(){if(!req.customer_name||!sel)return;setL(true);try{await apiFetch("deals?action=request",{method:"POST",body:{...req,vin:sel}});setShowReq(false);setSel(null);setReq({customer_name:"",customer_phone:"",customer_email:"",notes:""});t2("Request submitted!");setTab("mydeals");}catch(e){t2(e.message,"error");}finally{setL(false);}}
@@ -1303,20 +1323,29 @@ function BrokerPortal({broker,onLogout,initialDeals}){
       <div style={{display:"flex",alignItems:"center",gap:12}}><button onClick={()=>setSP(true)} style={{background:"none",border:"none",cursor:"pointer",textAlign:"right"}}><div style={{color:"#fff",fontWeight:600,fontSize:14}}>{broker.company_name}</div><div style={{color:"#93C5FD",fontSize:12}}>{broker.user_name&&broker.user_role!=="owner"?broker.user_name+" · "+(broker.user_role==="admin"?"Admin":"Sales"):broker.broker_code+" · "+broker.username}</div></button><InstallApp/><ThemeToggle/><Btn variant="outline" size="sm" onClick={onLogout} style={{borderColor:"#334155",color:"#94A3B8"}}>Sign Out</Btn></div>
     </div>
     <div className="app-tabs" style={{background:"#fff",borderBottom:"1px solid #E5E7EB",padding:"0 24px",display:"flex",gap:8}}>{TAB("inventory","🔍 Browse Inventory")}{TAB("mydeals",dealsReady?`📋 My Deals (${deals.length})`:"📋 My Deals")}{TAB("earnings","💰 Earnings")}{canManage&&TAB("team","👥 Team")}</div>
-    <div className="app-main" style={{maxWidth:1200,margin:"0 auto",padding:"24px 16px"}}>
-      {tab==="inventory"&&<><InventoryRefreshed/>
-        <div style={{background:"#fff",borderRadius:12,padding:16,marginBottom:20,boxShadow:"0 1px 6px rgba(0,0,0,0.07)"}}>
-          <div style={{display:"flex",gap:12,flexWrap:"wrap",alignItems:"flex-end"}}><SelectOnlyToggle on={selectOnly} set={setSelectOnly} count={inv.filter(v=>v.select_inventory).length}/>
-            <div style={{flex:"1 1 200px"}}><label style={{display:"block",fontSize:12,fontWeight:600,color:"#374151",marginBottom:4}}>Search</label><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Model, trim, color, stock#…" style={{width:"100%",padding:"9px 12px",borderRadius:8,border:"1.5px solid #D1D5DB",fontSize:14,outline:"none",boxSizing:"border-box"}}/></div>
-            <div style={{flex:"1 1 180px"}}><label style={{display:"block",fontSize:12,fontWeight:600,color:"#374151",marginBottom:4}}>Year/Make/Model</label><select value={filterMake} onChange={e=>{setFM(e.target.value);setFT("");}} style={{width:"100%",padding:"9px 12px",borderRadius:8,border:"1.5px solid #D1D5DB",fontSize:14,background:"#fff"}}><option value="">All Models</option>{uniqueMakes.map(m=><option key={m}>{m}</option>)}</select></div>
-            <div style={{flex:"1 1 180px"}}><label style={{display:"block",fontSize:12,fontWeight:600,color:"#374151",marginBottom:4}}>Trim</label><select value={filterTrim} onChange={e=>setFT(e.target.value)} style={{width:"100%",padding:"9px 12px",borderRadius:8,border:"1.5px solid #D1D5DB",fontSize:14,background:"#fff"}}><option value="">All Trims</option>{uniqueTrims.map(t=><option key={t}>{t}</option>)}</select></div>
-            <div style={{flex:"1 1 160px"}}><label style={{display:"block",fontSize:12,fontWeight:600,color:"#374151",marginBottom:4}}>Sort MSRP</label><select value={sortMSRP} onChange={e=>setSM(e.target.value)} style={{width:"100%",padding:"9px 12px",borderRadius:8,border:"1.5px solid #D1D5DB",fontSize:14,background:"#fff"}}><option value="">Default</option><option value="low">Low → High</option><option value="high">High → Low</option></select></div>
+    <div className="app-main" style={{maxWidth:tab==="inventory"?1560:1200,margin:"0 auto",padding:"24px 16px"}}>
+      {tab==="inventory"&&<><InventoryRefreshed/><div className="inv-layout"><aside className={"inv-side"+(showSide?" open":"")}>
+          <div className="inv-side-head"><span style={{fontSize:18,fontWeight:800}}>Filters</span><button type="button" onClick={()=>setShowSide(false)} aria-label="Close filters" style={{border:"none",background:"#F3F4F6",borderRadius:8,width:36,height:36,fontSize:16,cursor:"pointer"}}>✕</button></div>
+          <InvSideSection title="WHERE"><InvSideRow label="On the ground" count={filteredInv.length} active={true}/></InvSideSection>
+          <InvSideSection title="YEAR"><InvSideRow label="All years" count={sumOf(yearM)} active={!filterYear} onClick={()=>setFY("")}/>{yearL.map(o=><InvSideRow key={o.name} label={o.name} count={o.count} active={filterYear===o.name} onClick={()=>setFY(o.name)}/>)}</InvSideSection>
+          <InvSideSection title="MAKE"><InvSideRow label="All makes" count={sumOf(makeM)} active={!filterMake} onClick={()=>pickMake("")}/>{makeL.map(o=><InvSideRow key={o.name} label={o.name} count={o.count} active={filterMake===o.name} onClick={()=>pickMake(o.name)}/>)}</InvSideSection>
+          <InvSideSection title="MODEL"><InvSideRow label="All models" count={sumOf(modelM)} active={!filterModel} onClick={()=>pickModel("")}/>{modelL.map(o=><InvSideRow key={o.name} label={o.name} count={o.count} active={filterModel===o.name} onClick={()=>pickModel(o.name)}/>)}</InvSideSection>
+          <div className="inv-side-foot"><button type="button" onClick={()=>setShowSide(false)} style={{width:"100%",padding:13,borderRadius:10,border:"none",background:"#1D4ED8",color:"#fff",fontSize:16,fontWeight:700,cursor:"pointer"}}>Show {filteredInv.length} vehicle{filteredInv.length===1?"":"s"}</button></div>
+        </aside>
+        <div className="inv-main" style={{minWidth:0}}>
+          <div style={{background:"#fff",borderRadius:12,padding:16,marginBottom:16,boxShadow:"0 1px 6px rgba(0,0,0,0.07)"}}>
+            <div style={{display:"flex",gap:12,flexWrap:"wrap",alignItems:"flex-end"}}>
+              <button type="button" className="inv-filter-btn" onClick={()=>setShowSide(true)} style={{padding:"9px 14px",borderRadius:8,border:"1.5px solid "+(sideActive?"#1D4ED8":"#D1D5DB"),background:sideActive?"#EFF6FF":"#fff",color:sideActive?"#1D4ED8":"#111827",fontSize:14,fontWeight:700,cursor:"pointer"}}>☰ Filters{sideActive?" ("+sideActive+")":""}</button>
+              <SelectOnlyToggle on={selectOnly} set={setSelectOnly} count={inv.filter(v=>v.select_inventory).length}/>
+              <div style={{flex:"1 1 200px"}}><label style={{display:"block",fontSize:12,fontWeight:600,color:"#374151",marginBottom:4}}>Search</label><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Model, trim, color, stock#…" style={{width:"100%",padding:"9px 12px",borderRadius:8,border:"1.5px solid #D1D5DB",fontSize:14,outline:"none",boxSizing:"border-box"}}/></div>
+              <div style={{flex:"1 1 180px"}}><label style={{display:"block",fontSize:12,fontWeight:600,color:"#374151",marginBottom:4}}>Colour</label><ColourPicker options={colorL} selected={colorFilters} onToggle={toggleColor} onClear={()=>setCF(new Set())}/></div>
+              <div style={{flex:"1 1 160px"}}><label style={{display:"block",fontSize:12,fontWeight:600,color:"#374151",marginBottom:4}}>Trim</label><select value={filterTrim} onChange={e=>setFT(e.target.value)} style={{width:"100%",padding:"9px 12px",borderRadius:8,border:"1.5px solid #D1D5DB",fontSize:14,background:"#fff"}}><option value="">All trims</option>{trimL.map(o=><option key={o.name} value={o.name}>{o.name} ({o.count})</option>)}</select></div>
+              <div style={{flex:"1 1 140px"}}><label style={{display:"block",fontSize:12,fontWeight:600,color:"#374151",marginBottom:4}}>Sort MSRP</label><select value={sortMSRP} onChange={e=>setSM(e.target.value)} style={{width:"100%",padding:"9px 12px",borderRadius:8,border:"1.5px solid #D1D5DB",fontSize:14,background:"#fff"}}><option value="">Default</option><option value="low">Low → High</option><option value="high">High → Low</option></select></div>
+            </div>
+            {invChips.length>0&&<div className="inv-chips" style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:12}}>{invChips.map(c=><button key={c.k} type="button" onClick={c.off} style={{display:"inline-flex",alignItems:"center",gap:6,padding:"4px 10px",borderRadius:20,border:"1.5px solid #FCD34D",background:"#FEF3C7",color:"#92400E",fontSize:12,fontWeight:700,cursor:"pointer"}}>{c.label} <span aria-hidden="true">✕</span></button>)}</div>}
+            <div style={{marginTop:10,fontSize:12,color:"#6B7280",display:"flex",gap:12,alignItems:"center",flexWrap:"wrap"}}><span>Showing {filteredInv.length} of {inv.length} vehicles</span>{anyInvFilter&&<button type="button" onClick={clearAllInv} style={{border:"none",background:"none",color:"#1D4ED8",fontSize:12,fontWeight:700,cursor:"pointer",padding:0}}>Clear all filters</button>}</div>
           </div>
-          <div style={{marginTop:12,paddingTop:12,borderTop:"1px solid #F3F4F6"}}><div style={{fontSize:12,fontWeight:600,color:"#374151",marginBottom:8}}>Filter by Color:</div><div style={{display:"flex",flexWrap:"wrap",gap:8}}>{uniqueColors.map(color=>{const active=colorFilters.has(color);return <label key={color} style={{display:"flex",alignItems:"center",gap:6,cursor:"pointer",padding:"4px 10px",borderRadius:20,border:`1.5px solid ${active?"#1D4ED8":"#E5E7EB"}`,background:active?"#EFF6FF":"#fff",fontSize:12,fontWeight:active?700:400,color:active?"#1D4ED8":"#374151",transition:"all 0.15s"}}><input type="checkbox" checked={active} onChange={()=>toggleColor(color)} style={{display:"none"}}/>{active?"✓ ":""}{color}</label>;})}</div></div>
-          <div style={{marginTop:8,fontSize:12,color:"#6B7280"}}>Showing {filteredInv.length} of {inv.length} vehicles</div>
-        </div>
-        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(320px,1fr))",gap:16}}>
-          {filteredInv.map(v=>{const requested=requestedVins.has(v.vin);return <div key={v.vin} onClick={()=>!requested&&setSel(sel===v.vin?null:v.vin)} style={{background:"#fff",borderRadius:12,padding:20,boxShadow:"0 1px 6px rgba(0,0,0,0.08)",cursor:requested?"default":"pointer",border:sel===v.vin?"2px solid #1D4ED8":"2px solid transparent",opacity:requested?0.8:1,transition:"all 0.15s",position:"relative"}}>
+          <div className="inv-grid" style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(290px,1fr))",gap:16}}>{filteredInv.map(v=>{const requested=requestedVins.has(v.vin);return <div key={v.vin} onClick={()=>!requested&&setSel(sel===v.vin?null:v.vin)} style={{background:"#fff",borderRadius:12,padding:20,boxShadow:"0 1px 6px rgba(0,0,0,0.08)",cursor:requested?"default":"pointer",border:sel===v.vin?"2px solid #1D4ED8":"2px solid transparent",opacity:requested?0.8:1,transition:"all 0.15s",position:"relative"}}>
             {requested&&<div style={{position:"absolute",top:12,right:12,background:"#F59E0B",color:"#fff",fontSize:11,fontWeight:700,padding:"2px 8px",borderRadius:10}}>REQUESTED</div>}{v.credit_pending&&<div title="A credit application has been submitted on this vehicle" style={{position:"absolute",top:requested?38:12,right:12,background:"#EA580C",color:"#fff",fontSize:11,fontWeight:700,padding:"2px 8px",borderRadius:10}}>CREDIT PENDING</div>}
             <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}><div style={{fontWeight:700,fontSize:15,paddingRight:(requested||v.credit_pending)?120:0}}>{v.year_make_model}</div>{!requested&&!v.credit_pending&&<SBadge status={v.inv_status}/>}</div>
             <div style={{color:"#6B7280",fontSize:13,marginTop:4}}>{v.trim}</div>
@@ -1330,7 +1359,7 @@ function BrokerPortal({broker,onLogout,initialDeals}){
             {requested&&<div style={{marginTop:10,padding:"8px 12px",background:"#FFFBEB",borderRadius:8,fontSize:12,color:"#92400E"}}>✓ Already requested — view in My Deals</div>}{v.select_inventory&&<div style={{display:"flex",justifyContent:"flex-end",marginTop:10}}><SelectStar/></div>}
           </div>;})}
           {filteredInv.length===0&&<div style={{gridColumn:"1/-1",textAlign:"center",padding:60,color:"#9CA3AF",background:"#fff",borderRadius:12}}><div style={{fontSize:40}}>🔍</div><p>No vehicles match your filters.</p></div>}
-        </div>
+        </div></div></div>
       </>}
       {tab==="earnings"&&<><div style={{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:12,margin:"0 0 16px"}}><h2 style={{margin:0,fontSize:20,fontWeight:700}}>Earnings</h2>{ownerSelect}</div><StatsLoader owner={canManage?ownerView:"all"}/></>}
       
@@ -1462,6 +1491,45 @@ function AdminPortal({user,onLogout}){
     {selBroker&&<BrokerModal broker={selBroker} onClose={()=>setSelBroker(null)} onResetPW={b=>{setResetBroker(b);setRPW({broker_code:b.broker_code,new_password:""});setSelBroker(null);}} staff={admins} me={user} onAssign={assignDeal}/>}
     {resetBroker&&<Modal title={`Reset Password — ${resetBroker.company_name}`} onClose={()=>setResetBroker(null)}><div style={{background:"#F8FAFC",borderRadius:10,padding:14,marginBottom:16}}><div style={{fontSize:13}}>ID: <strong>{resetBroker.broker_code}</strong> · <strong>{resetBroker.username}</strong></div></div><Inp label="New Password" value={rpw.new_password} onChange={v=>setRPW(p=>({...p,new_password:v}))} type="password" hint="Min 6"/><div style={{display:"flex",gap:12,justifyContent:"flex-end"}}><Btn variant="outline" onClick={()=>setResetBroker(null)}>Cancel</Btn><Btn onClick={doResetBrokerPW} loading={loading} disabled={rpw.new_password.length<6}>Update</Btn></div></Modal>}
     {toast&&<Toast {...toast}/>}
+  </div>;
+}
+
+const _ymmCache=new Map();
+function ymmParts(raw){
+  const key=raw||"";
+  const hit=_ymmCache.get(key);
+  if(hit)return hit;
+  const t=key.trim().split(/\s+/).filter(Boolean);
+  let year="";
+  if(t[0]&&/^(19|20)\d\d$/.test(t[0]))year=t.shift();
+  let make=t.shift()||"";
+  const two=(make+" "+(t[0]||"")).toLowerCase();
+  if(["alfa romeo","land rover","aston martin","rolls royce"].includes(two))make=make+" "+t.shift();
+  if(make.toLowerCase()==="ram")make="RAM";
+  const r={year:year,make:make||"Other",model:t.join(" ")||"Other"};
+  _ymmCache.set(key,r);
+  return r;
+}
+const _dotMap=[[/black|onyx|ebony|noir/,"#111827"],[/white|ivory|snow|alpine/,"#F8FAFC"],[/silver|billet|chrome|platinum/,"#C0C7D0"],[/gr[ae]y|granite|slate|graphite|gunmetal|charcoal|anvil|destroyer|baltic|ceramic|steel/,"#6B7280"],[/blue|navy|ocean|sapphire|hydro|patriot|sub-zero|reef|indigo/,"#2563EB"],[/red|ruby|crimson|redline|firecracker|velvet|sangria|maroon|burgundy/,"#DC2626"],[/green|sarge|olive|emerald|forest|moss|gator/,"#16A34A"],[/orange|punk|mango|copper/,"#EA580C"],[/yellow|gold|amber|lemon/,"#EAB308"],[/bronze|brown|tan|sand|desert|mocha|walnut|coffee|cognac/,"#92400E"],[/purple|plum|violet|grape/,"#7C3AED"],[/pink|rose/,"#EC4899"]];
+function colourDot(name){const n=(name||"").toLowerCase();for(const[re,hex]of _dotMap)if(re.test(n))return hex;return "#CBD5E1";}
+function InvSideSection({title,children}){return <div style={{marginTop:10}}><div style={{fontSize:12,fontWeight:800,letterSpacing:"0.12em",color:"#6B7280",padding:"8px 12px 6px"}}>{title}</div>{children}</div>;}
+function InvSideRow({label,count,active,onClick}){const Tag=onClick?"button":"div";return <Tag {...(onClick?{type:"button",onClick:onClick,className:"inv-row","aria-pressed":active}:{className:"inv-static"})} style={{display:"flex",justifyContent:"space-between",alignItems:"center",width:"100%",textAlign:"left",gap:10,padding:"10px 12px",marginBottom:2,borderRadius:10,border:"none",cursor:onClick?"pointer":"default",fontSize:15,fontWeight:active?700:500,background:active?"#FEF3C7":"transparent",color:active?"#92400E":"#374151"}}><span style={{minWidth:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{label}</span><span style={{fontSize:13,fontWeight:500,color:active?"#B45309":"#9CA3AF",flexShrink:0}}>{count}</span></Tag>;}
+function ColourPicker({options,selected,onToggle,onClear}){
+  const[open,setOpen]=useState(false),[q,setQ]=useState("");
+  const shown=options.filter(o=>!q||o.name.toLowerCase().includes(q.toLowerCase()));
+  const n=selected.size;
+  const rowStyle=on=>({display:"flex",justifyContent:"space-between",alignItems:"center",width:"100%",textAlign:"left",gap:10,padding:"9px 10px",marginBottom:1,borderRadius:8,border:"none",cursor:"pointer",fontSize:14,fontWeight:on?700:400,background:on?"#EFF6FF":"transparent",color:on?"#1D4ED8":"#374151"});
+  return <div style={{position:"relative"}}>
+    <button type="button" onClick={()=>setOpen(o=>!o)} aria-expanded={open} style={{width:"100%",display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,padding:"9px 12px",borderRadius:8,border:"1.5px solid "+(n?"#1D4ED8":"#D1D5DB"),background:n?"#EFF6FF":"#fff",color:n?"#1D4ED8":"#111827",fontSize:14,cursor:"pointer",fontWeight:n?700:400,textAlign:"left"}}><span style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{n===0?"All colours":n===1?[...selected][0]:n+" colours selected"}</span><span aria-hidden="true">▾</span></button>
+    {open&&<><div onClick={()=>setOpen(false)} style={{position:"fixed",inset:0,zIndex:60}}/>
+      <div className="colour-pop" style={{position:"absolute",top:"calc(100% + 6px)",left:0,zIndex:61,width:"max(100%, 300px)",maxWidth:"calc(100vw - 24px)",background:"#fff",border:"1px solid #E5E7EB",borderRadius:12,boxShadow:"0 12px 32px rgba(0,0,0,0.18)",overflow:"hidden"}}>
+        <div style={{padding:10,borderBottom:"1px solid #F3F4F6"}}><input value={q} onChange={e=>setQ(e.target.value)} placeholder="Find a colour…" style={{width:"100%",boxSizing:"border-box",padding:"8px 10px",borderRadius:8,border:"1.5px solid #D1D5DB",fontSize:14,outline:"none"}}/></div>
+        <div style={{maxHeight:300,overflowY:"auto",padding:6}}>
+          {shown.length===0&&<div style={{padding:14,fontSize:13,color:"#9CA3AF"}}>No colours match.</div>}
+          {shown.map(o=>{const on=selected.has(o.name);return <button key={o.name} type="button" onClick={()=>onToggle(o.name)} className="inv-row" aria-pressed={on} style={rowStyle(on)}><span style={{display:"flex",alignItems:"center",gap:10,minWidth:0}}><span style={{width:18,height:18,borderRadius:4,border:"1.5px solid "+(on?"#1D4ED8":"#9CA3AF"),background:on?"#1D4ED8":"#fff",color:"#fff",fontSize:12,display:"inline-flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{on?"✓":""}</span><span style={{width:12,height:12,borderRadius:"50%",background:colourDot(o.name),border:"1px solid #CBD5E1",flexShrink:0}}/><span style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{o.name}</span></span><span style={{fontSize:13,color:"#9CA3AF",flexShrink:0}}>{o.count}</span></button>;})}
+        </div>
+        <div style={{display:"flex",justifyContent:"space-between",padding:"8px 12px",borderTop:"1px solid #F3F4F6"}}><button type="button" onClick={onClear} disabled={!n} style={{border:"none",background:"none",color:n?"#1D4ED8":"#9CA3AF",fontSize:14,fontWeight:600,cursor:n?"pointer":"default"}}>Clear</button><button type="button" onClick={()=>setOpen(false)} style={{border:"none",background:"none",color:"#1D4ED8",fontSize:14,fontWeight:700,cursor:"pointer"}}>Done</button></div>
+      </div></>}
   </div>;
 }
 

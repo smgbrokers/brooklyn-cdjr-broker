@@ -46,6 +46,21 @@ html.dark .modal-ov{background:rgba(255,255,255,0.6)!important}
   .filter-row input{max-width:100%}
 }
 </style>
+<style>
+/* Browse Inventory: left menu on laptops; on phones and tablets it becomes a Filters button that opens a full-screen panel */
+.inv-layout{display:grid;grid-template-columns:268px minmax(0,1fr);gap:20px;align-items:start}
+.inv-side{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow-y:auto;background:#fff;border-radius:14px;box-shadow:0 1px 6px rgba(0,0,0,.07);padding:6px 10px 14px}
+.inv-side-head,.inv-side-foot,.inv-filter-btn{display:none}
+.inv-row:not([aria-pressed="true"]):hover{background:#F3F4F6 !important}
+@media (max-width:900px){
+  .inv-layout{display:block}
+  .inv-side{display:none}
+  .inv-side.open{display:block;position:fixed;inset:0;max-height:none;z-index:1500;border-radius:0;box-shadow:none;padding:0 12px 96px;overflow-y:auto}
+  .inv-side.open .inv-side-head{display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;background:#fff;padding:12px 4px;border-bottom:1px solid #E5E7EB;z-index:2}
+  .inv-side.open .inv-side-foot{display:block;position:fixed;left:0;right:0;bottom:0;padding:12px 14px;background:#fff;border-top:1px solid #E5E7EB;z-index:3}
+  .inv-filter-btn{display:inline-flex;align-items:center;gap:6px}
+}
+</style>
 </head>
   <body>
     <div id="root"></div>
