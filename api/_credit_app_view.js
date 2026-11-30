@@ -58,8 +58,13 @@ export function buildSections(app) {
       ['Business Address', join([biz.business_address, biz.business_city, biz.business_state, biz.business_zip]), true],
     ].filter(f => f[1]) })
   }
-  sections.push(...applicantSections(app, isBiz ? 'Authorized Signer' : (hasCo ? 'Applicant' : '')))
-  if (hasCo && co) sections.push(...applicantSections(co, 'Co-Signer'))
+  // Business + Co-Signer saves the guarantor as the main applicant (no separate co-signer record).
+  // Older applications keep both sections exactly as they were submitted.
+  if (type === 'business_cosigner' && !co) sections.push(...applicantSections(app, 'Cosigner / Personal Guarantor'))
+  else {
+    sections.push(...applicantSections(app, isBiz ? 'Authorized Signer' : (hasCo ? 'Applicant' : '')))
+    if (hasCo && co) sections.push(...applicantSections(co, 'Co-Signer'))
+  }
   if (app.notes) sections.push({ title: 'Notes', fields: [['Notes', app.notes, true]] })
   return { app_type: type, app_type_label: TYPE_LABELS[type] || 'Individual', sections }
 }

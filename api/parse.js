@@ -92,6 +92,7 @@ const PROMPT = [
   '- Copy what is written. Do not guess and do not invent anything. Use an empty string for a field that is blank, not on the form, or unreadable.',
   '- primary is the main applicant or buyer. cosigner is the co-applicant, co-buyer, co-signer or guarantor: leave every cosigner field empty if there is none. business is the company: leave every business field empty if this is not a business application.',
   '- app_type: individual by default. individual_cosigner if a co-signer section has information. business if it is an application for a company (business name or EIN filled in). business_cosigner for a business with a co-signer or guarantor.',
+  '- For a BUSINESS application that also lists a guarantor, co-signer or co-applicant, put that person in cosigner. The authorized signer of the business is not needed, so leave primary empty in that case.',
   '- dob as YYYY-MM-DD (04/09/85 means 1985-04-09). ssn as XXX-XX-XXXX. state as a 2-letter code. zip as 5 digits.',
   '- housing_status must be exactly one of: Rent, Mortgage, Own Outright, Lives with Relatives (or empty).',
   '- employment_type must be exactly one of: Full-Time, Part-Time, Self-Employed, Retired, Other (or empty).',
@@ -360,6 +361,7 @@ function normalize(raw) {
   const label = APP_TYPES.includes(raw.app_type) ? raw.app_type : ''
   const isBiz = hasBiz || label.indexOf('business') === 0
   const app_type = (isBiz ? 'business' : 'individual') + (hasCo ? '_cosigner' : '')
+  if (app_type === 'business_cosigner') { for (const k of APPLICANT) p.a[k] = ''; p.dropped.length = 0 }   // the form only asks for the guarantor
   const count = o => Object.values(o).filter(v => v !== '').length
   const filled = count(p.a) + (hasCo ? count(c.a) : 0) + (isBiz ? count(b.a) : 0)
   const valid = new Set([...APPLICANT.map(k => 'primary.' + k), ...(hasCo ? APPLICANT.map(k => 'cosigner.' + k) : []), ...(isBiz ? BUSINESS.map(k => 'business.' + k) : [])])

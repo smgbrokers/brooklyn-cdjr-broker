@@ -163,11 +163,13 @@ export async function notifyBrokerVehicleAvailable(deal, broker, invoice) {
 
 export function generateCreditAppHtml(app, deal, broker) {
   const primary = app.primary || app;
-  const cosigner = app.cosigner || null;
-  const business = app.business || null;
+  const parseJ = v => { if (!v) return null; if (typeof v === 'object') return v; try { return JSON.parse(v) } catch (e) { return null } };
+  const cosigner = app.cosigner || parseJ(app.cosigner_data);
+  const business = app.business || parseJ(app.business_data);
   const appType = app.app_type || 'individual';
   const isBiz = appType === 'business' || appType === 'business_cosigner';
   const hasCosigner = appType === 'individual_cosigner' || appType === 'business_cosigner';
+  const guarantorOnly = appType === 'business_cosigner' && !cosigner;   // the guarantor is saved as the main applicant
   const showPrevAddr = (a) => {
     const y = parseInt(a.housing_years) || 0;
     const m = parseInt(a.housing_months) || 0;
@@ -266,8 +268,8 @@ export function generateCreditAppHtml(app, deal, broker) {
     <div class="item"><label>Stock # / MSRP</label><span>${deal.stock_num || ''} / ${deal.msrp || ''}</span></div>
   </div>
   ${bizHtml}
-  ${applicantHtml(primary, hasCosigner ? (isBiz ? 'Authorized Signer / Primary' : 'Primary Applicant') : null)}
-  ${hasCosigner ? '<div class="cosigner-block">' + applicantHtml(cosigner, 'Co-Signer') + '</div>' : ''}
+  ${applicantHtml(primary, hasCosigner ? (guarantorOnly ? 'Cosigner / Personal Guarantor' : (isBiz ? 'Authorized Signer / Primary' : 'Primary Applicant')) : null)}
+  ${hasCosigner && !guarantorOnly ? '<div class="cosigner-block">' + applicantHtml(cosigner, 'Co-Signer') + '</div>' : ''}
   ${app.notes ? `<div class="section"><div class="st">Notes</div><div class="grid"><div class="field full"><span>${app.notes}</span></div></div></div>` : ''}
   <div class="footer">Brooklyn CDJR Broker Portal &nbsp;|&nbsp; Generated ${new Date().toISOString()}</div>
   </body></html>`;

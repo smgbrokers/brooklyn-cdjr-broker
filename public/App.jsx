@@ -52,14 +52,14 @@ function CreditAppForm({onSubmit,onCancel,loading}){
   const[errors,setErrors]=useState({});
   const[submitted,setSubmitted]=useState(false);
   const isBiz=appType==="business"||appType==="business_cosigner";
-  const hasCosigner=appType==="individual_cosigner"||appType==="business_cosigner";
+  const hasCosigner=appType==="individual_cosigner"||appType==="business_cosigner"; const isBizCo=appType==="business_cosigner";
   const EP=(f,v)=>setPrimary(p=>({...p,[f]:v}));
   const EC=(f,v)=>setCosigner(p=>({...p,[f]:v}));
   const EB=(f,v)=>setBiz(p=>({...p,[f]:v}));
   const showPrevAddress=(a)=>{const y=parseInt(a.housing_years)||0;const m=parseInt(a.housing_months)||0;return(y*12+m)<24;};
   function validateApplicant(a,prefix){const e={};if(!a.first_name)e[prefix+"first_name"]="Required";if(!a.last_name)e[prefix+"last_name"]="Required";if(!a.ssn)e[prefix+"ssn"]="Required";else if(!validateSSN(a.ssn))e[prefix+"ssn"]="Must be 9 digits (XXX-XX-XXXX)";if(!a.dob)e[prefix+"dob"]="Required";else if(!validateDOB(a.dob))e[prefix+"dob"]="Valid date required (must be 18-100)";if(a.cell_phone&&!validatePhone(a.cell_phone))e[prefix+"cell_phone"]="Invalid phone";if(a.work_phone&&!validatePhone(a.work_phone))e[prefix+"work_phone"]="Invalid phone";if(a.email&&!validateEmail(a.email))e[prefix+"email"]="Invalid email";return e;}
-  function validate(){let e={...validateApplicant(primary,"p_")};if(hasCosigner){e={...e,...validateApplicant(cosigner,"c_")};}if(isBiz&&!biz.business_name)e.biz_business_name="Required";return e;}
-  function handleSubmit(){setSubmitted(true);const e=validate();setErrors(e);if(Object.keys(e).length>0)return;onSubmit({app_type:appType,primary,cosigner:hasCosigner?cosigner:null,business:isBiz?biz:null,notes,id_file:idFile,worksheet:wsFile});}
+  function validate(){let e=isBizCo?{}:{...validateApplicant(primary,"p_")};if(hasCosigner){e={...e,...validateApplicant(cosigner,"c_")};}if(isBiz&&!biz.business_name)e.biz_business_name="Required";return e;}
+  function handleSubmit(){setSubmitted(true);const e=validate();setErrors(e);if(Object.keys(e).length>0)return;onSubmit({app_type:appType,primary:isBizCo?cosigner:primary,cosigner:isBizCo?null:(hasCosigner?cosigner:null),business:isBiz?biz:null,notes,id_file:idFile,worksheet:wsFile});}
   useEffect(()=>{if(submitted)setErrors(validate());},[primary,cosigner,biz,submitted]);
   const SHP=(k)=>submitted?errors["p_"+k]:undefined;
   const SHC=(k)=>submitted?errors["c_"+k]:undefined;
@@ -127,7 +127,7 @@ function CreditAppForm({onSubmit,onCancel,loading}){
       const p=result.parsed||{};
       const keep=o=>Object.fromEntries(Object.entries(o||{}).filter(([,v])=>v!==""&&v!=null));
       if(p.app_type)setAppType(p.app_type);
-      if(p.primary)setPrimary(prev=>({...prev,...keep(p.primary)}));
+      if(p.primary&&p.app_type!=="business_cosigner")setPrimary(prev=>({...prev,...keep(p.primary)}));
       if(p.cosigner)setCosigner(prev=>({...prev,...keep(p.cosigner)}));
       if(p.business)setBiz(prev=>({...prev,...keep(p.business)}));
       if(p.notes)setNotes(p.notes);
@@ -174,8 +174,8 @@ function CreditAppForm({onSubmit,onCancel,loading}){
         <Inp half label="Annual Revenue" value={biz.annual_revenue} onChange={v=>EB("annual_revenue",String(v).replace(/-/g,""))} placeholder="$000,000"/>
       </div>
     </>}
-    <ApplicantSection data={primary} onChange={makeHandler(setPrimary)} prefix="pri" label={hasCosigner?(isBiz?"Authorized Signer / Primary":"Primary Applicant"):null} SHfn={SHP}/>
-    {hasCosigner&&<ApplicantSection data={cosigner} onChange={makeHandler(setCosigner)} prefix="co" label="Co-Signer" SHfn={SHC}/>}
+    {!isBizCo&&<ApplicantSection data={primary} onChange={makeHandler(setPrimary)} prefix="pri" label={hasCosigner?(isBiz?"Authorized Signer / Primary":"Primary Applicant"):null} SHfn={SHP}/>}
+    {hasCosigner&&<ApplicantSection data={cosigner} onChange={makeHandler(setCosigner)} prefix="co" label={isBizCo?"Cosigner / Personal Guarantor":"Co-Signer"} SHfn={SHC}/>}
     <div style={{marginBottom:16}}>
       <div style={{fontSize:13,fontWeight:700,color:"#374151",textTransform:"uppercase",letterSpacing:"0.05em",borderBottom:"2px solid #F3F4F6",paddingBottom:6,margin:"8px 0 12px"}}>Customer ID</div>
       <div style={{background:"#F8FAFC",border:"1.5px dashed #94A3B8",borderRadius:12,padding:"14px 16px"}}>

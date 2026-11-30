@@ -9,11 +9,11 @@ let fixes = 0
 const patched = original
   .replace(/<ApplicantSection\s+data=\{primary\}[\s\S]*?\/>/, () => {
     fixes++
-    return '{ApplicantSection({data:primary,onChange:makeHandler(setPrimary),prefix:"pri",label:hasCosigner?(isBiz?"Authorized Signer / Primary":"Primary Applicant"):null,SHfn:SHP})}'
+    return 'ApplicantSection({data:primary,onChange:makeHandler(setPrimary),prefix:"pri",label:hasCosigner?(isBiz?"Authorized Signer / Primary":"Primary Applicant"):null,SHfn:SHP})'
   })
   .replace(/<ApplicantSection\s+data=\{cosigner\}[\s\S]*?\/>/, () => {
     fixes++
-    return 'ApplicantSection({data:cosigner,onChange:makeHandler(setCosigner),prefix:"co",label:"Co-Signer",SHfn:SHC})'
+    return 'ApplicantSection({data:cosigner,onChange:makeHandler(setCosigner),prefix:"co",label:isBizCo?"Cosigner / Personal Guarantor":"Co-Signer",SHfn:SHC})'
   })
 
 if (fixes < 2 && !original.includes('ApplicantSection({data:primary')) {
