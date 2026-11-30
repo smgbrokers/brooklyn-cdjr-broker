@@ -388,3 +388,32 @@ export async function handleAccounting(req, res, action) {
     return err(res, 'Something went wrong. Nothing was changed. Please try again.', 500)
   }
 }
+
+// ---------------------------------------------------------------- what a broker sees of their own chargebacks (Earnings page)
+// Only that broker's chargebacks, never who entered them or anyone else's records.
+export async function brokerChargebacks(brokerId) {
+  const id = Number(brokerId)
+  const none = { open_total: 0, open_count: 0, deducted_total: 0, total: 0, count_all: 0, items: [] }
+  const CB = (await readJson('chargebacks.json', { items: [] })).items.filter(c => !c.voided && Number(c.broker_id) === id)
+  if (!CB.length) return none
+  const PM = (await readJson('payments.json', { items: [] })).items
+  const used = {}, took = {}
+  for (const p of PM) if (!p.voided) for (const a of p.chargebacks_applied || []) {
+    used[a.id] = (used[a.id] || 0) + C(a.amount)
+    ;(took[a.id] = took[a.id] || []).push({ at: p.at, method: p.method, amount: D(C(a.amount)) })
+  }
+  const nums = [...new Set(CB.map(c => c.deal_number).filter(Boolean))]
+  const info = {}
+  if (nums.length) {
+    const { data } = await supabase.from('deals').select('*').in('deal_number', nums).eq('broker_id', id)
+    for (const r of data || []) info[r.deal_number] = r
+  }
+  let open_c = 0, done_c = 0, all_c = 0, open_n = 0
+  const items = CB.slice().sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).map(c => {
+    const amt = C(c.amount), applied = Math.min(amt, used[c.id] || 0), rem = amt - applied
+    all_c += amt; done_c += applied; open_c += rem; if (rem > 0) open_n++
+    const d = c.deal_number ? info[c.deal_number] : null
+    return { id: c.id, created_at: c.created_at, deal_number: c.deal_number || null, customer_name: (d && d.customer_name) || '', vehicle_desc: (d && d.vehicle_desc) || '', description: c.description, amount: D(amt), remaining: D(rem), status: rem <= 0 ? 'applied' : applied > 0 ? 'partial' : 'open', deducted: (took[c.id] || []).sort((a, b) => String(a.at).localeCompare(String(b.at))) }
+  })
+  return { open_total: D(open_c), open_count: open_n, deducted_total: D(done_c), total: D(all_c), count_all: items.length, items }
+}

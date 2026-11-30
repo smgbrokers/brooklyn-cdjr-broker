@@ -6,6 +6,7 @@ import { brokerCanSee, brokerRecipients, filterBrokerDeals } from './_team.js'
 import { computePayout, buildStats } from './_payout.js'
 import { buildPulse } from './_pulse.js'
 import { addCarToBoard, buildCardTitle } from './_porter.js'
+import { brokerChargebacks } from './_accounting.js'
 
 async function getBrokerMap() {
   const { data } = await supabase.from('brokers').select('id, company_name, broker_code, contact_name, email')
@@ -592,7 +593,12 @@ export default async function handler(req, res) {
     if (error) return err(res, error.message, 500)
     const rows = filterBrokerDeals(session, data || [], req.query.owner)
     const seesAll = !session.broker_user_id || session.broker_user_role === 'admin'
-    return ok(res, buildStats(rows, { byPerson: seesAll }))
+    const stats = buildStats(rows, { byPerson: seesAll })
+    // company-wide chargebacks, only for the people who see the company's numbers (not a single salesperson's view)
+    if (seesAll && (!req.query.owner || req.query.owner === 'all')) {
+      try { stats.chargebacks = await brokerChargebacks(session.user_id) } catch (e) { console.error('chargebacks for stats:', e && e.message) }
+    }
+    return ok(res, stats)
   }
 
   return err(res, 'Unknown route', 404)
