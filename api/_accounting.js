@@ -119,37 +119,65 @@ function openFor(CB, used, brokerId) {
     .map(c => ({ c, rem: C(c.amount) - (used[c.id] || 0) })).filter(x => x.rem > 0)
     .sort((a, b) => String(a.c.created_at).localeCompare(String(b.c.created_at)))
 }
-async function summary(who) {
-  const { deals, bmap, CB, used } = await gather()
-  const groups = {}
-  const grp = id => groups[id] || (groups[id] = { broker_id: id, broker_name: bname(bmap, id), email: (bmap[id] && bmap[id].email) || '', phone: (bmap[id] && (bmap[id].phone || bmap[id].cell_phone)) || '', gross_c: 0, deals: [], open_chargebacks: [], chargeback_c: 0 })
-  for (const r of deals) if (isOutstanding(r)) {
-    const g = grp(r.broker_id)
+const AGES = ['current', 'd31_60', 'd61_90', 'd90_plus']
+const AGE_LABELS = { current: '0-30 days', d31_60: '31-60 days', d61_90: '61-90 days', d90_plus: 'Over 90 days' }
+const bucketOf = d => (d === null || d <= 30 ? 'current' : d <= 60 ? 'd31_60' : d <= 90 ? 'd61_90' : 'd90_plus')
+// What is owed, by how long it has been waiting: 0-30 days is current, anything older is past due
+function aging(list) {
+  const b = {}
+  for (const k of AGES) b[k] = { amount_c: 0, count: 0 }
+  for (const x of list) { const k = bucketOf(x.days); b[k].amount_c += x.amount_c; b[k].count++ }
+  return { buckets: AGES.map(k => ({ key: k, label: AGE_LABELS[k], amount: D(b[k].amount_c), count: b[k].count })), past_due: D(b.d31_60.amount_c + b.d61_90.amount_c + b.d90_plus.amount_c), total: D(AGES.reduce((t, k) => t + b[k].amount_c, 0)) }
+}
+const dateOk = x => (/^\d{4}-\d{2}-\d{2}$/.test(String(x || '')) ? String(x) : '')
+const monthOk = x => (/^\d{4}-\d{2}$/.test(String(x || '')) ? String(x) : '')
+const rangeOpts = q => ({ from: dateOk(q.from), to: dateOk(q.to), age: AGES.includes(q.age) ? q.age : '' })
+
+// One broker's side of the dashboard: what they are owed, their open chargebacks, and the net
+function groupFor(id, bmap, rows, CB, used) {
+  const g = { broker_id: Number(id), broker_name: bname(bmap, id), email: (bmap[id] && bmap[id].email) || '', phone: (bmap[id] && (bmap[id].phone || bmap[id].cell_phone)) || '', gross_c: 0, deals: [], open_chargebacks: [], chargeback_c: 0 }
+  for (const r of rows) {
     const amt = C(r.check_amount)
     g.gross_c += amt
     g.deals.push({ deal_number: r.deal_number, customer_name: r.customer_name || '', vehicle_desc: r.vehicle_desc || '', stock_num: r.stock_num || '', sold_date: r.sold_date || null, amount: D(amt), days: days(r.sold_date) })
   }
-  for (const c of CB) if (!c.voided) {
+  for (const c of CB) if (!c.voided && Number(c.broker_id) === Number(id)) {
     const rem = C(c.amount) - (used[c.id] || 0)
     if (rem <= 0) continue
-    const g = grp(c.broker_id)
     g.chargeback_c += rem
     g.open_chargebacks.push({ id: c.id, description: c.description, remaining: D(rem), amount: c.amount, deal_number: c.deal_number || null, created_at: c.created_at })
   }
-  const list = Object.values(groups).map(g => {
-    g.deals.sort((a, b) => String(a.sold_date || '').localeCompare(String(b.sold_date || '')) || String(a.deal_number).localeCompare(String(b.deal_number)))
-    g.open_chargebacks.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
-    const net = g.gross_c - g.chargeback_c
-    return { broker_id: g.broker_id, broker_name: g.broker_name, email: g.email, phone: g.phone, count: g.deals.length, gross: D(g.gross_c), chargebacks: D(g.chargeback_c), net: D(net), oldest_days: g.deals.reduce((m, x) => Math.max(m, x.days || 0), 0), deals: g.deals, open_chargebacks: g.open_chargebacks }
-  }).sort((a, b) => b.oldest_days - a.oldest_days || String(a.broker_name).localeCompare(String(b.broker_name)))
+  g.deals.sort((a, b) => String(a.sold_date || '').localeCompare(String(b.sold_date || '')) || String(a.deal_number).localeCompare(String(b.deal_number)))
+  g.open_chargebacks.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
+  return { broker_id: g.broker_id, broker_name: g.broker_name, email: g.email, phone: g.phone, count: g.deals.length, gross: D(g.gross_c), chargebacks: D(g.chargeback_c), net: D(g.gross_c - g.chargeback_c), oldest_days: g.deals.reduce((m, x) => Math.max(m, x.days || 0), 0), deals: g.deals, open_chargebacks: g.open_chargebacks }
+}
+// opts: from / to (the day the deal was sold) and age (one of the aging buckets). With no filters this is everything.
+async function summary(who, opts) {
+  opts = opts || {}
+  const { deals, bmap, CB, used } = await gather()
+  const hasRange = !!(opts.from || opts.to), filtered = hasRange || !!opts.age
+  const inRange = r => { const d = String(r.sold_date || '').slice(0, 10); if (!d) return false; if (opts.from && d < opts.from) return false; if (opts.to && d > opts.to) return false; return true }
+  const outs = deals.filter(isOutstanding).map(r => ({ r, days: days(r.sold_date), amount_c: C(r.check_amount) }))
+  const ranged = hasRange ? outs.filter(x => inRange(x.r)) : outs
+  const shown = opts.age ? ranged.filter(x => bucketOf(x.days) === opts.age) : ranged
+  const byBroker = {}
+  for (const x of shown) (byBroker[x.r.broker_id] = byBroker[x.r.broker_id] || []).push(x.r)
+  const ids = new Set(Object.keys(byBroker).map(Number))
+  // with no filter, a broker who only has chargebacks is listed too; with a filter only brokers with checks in it are
+  if (!filtered) for (const c of CB) if (!c.voided && C(c.amount) - (used[c.id] || 0) > 0) ids.add(Number(c.broker_id))
+  const list = [...ids].map(id => groupFor(id, bmap, byBroker[id] || [], CB, used)).sort((a, b) => b.oldest_days - a.oldest_days || String(a.broker_name).localeCompare(String(b.broker_name)))
   const monthKey = new Date().toISOString().slice(0, 7)
-  let paid_c = 0, paid_n = 0
-  for (const r of deals) if (r.check_paid_at && String(r.check_paid_at).slice(0, 7) === monthKey && r.check_amount !== null && r.check_amount !== undefined) { paid_c += C(r.check_amount); paid_n++ }
-  const sum = (f) => list.reduce((s, g) => s + f(g), 0)
+  const paidIn = f => deals.filter(r => r.check_paid_at && r.check_amount !== null && r.check_amount !== undefined && f(String(r.check_paid_at).slice(0, 10)))
+  const paidMonth = paidIn(d => d.slice(0, 7) === monthKey)
+  const paidRange = hasRange ? paidIn(d => (!opts.from || d >= opts.from) && (!opts.to || d <= opts.to)) : []
+  const cents = rows => rows.reduce((t, r) => t + C(r.check_amount), 0)
+  const sum = f => list.reduce((t, g) => t + f(g), 0)
   return {
     me: { name: who.name, kind: who.kind, isAdmin: who.isAdmin },
     presets: CHARGEBACK_PRESETS,
-    totals: { gross: D(sum(g => C(g.gross))), chargebacks: D(sum(g => C(g.chargebacks))), net_to_pay: D(sum(g => Math.max(0, C(g.net)))), owed_to_us: D(sum(g => Math.max(0, -C(g.net)))), count: sum(g => g.count), paid_month: D(paid_c), paid_month_count: paid_n },
+    range: { from: opts.from || '', to: opts.to || '', age: opts.age || '', active: filtered },
+    aging: aging(ranged.map(x => ({ amount_c: x.amount_c, days: x.days }))),
+    totals: { gross: D(sum(g => C(g.gross))), chargebacks: D(sum(g => C(g.chargebacks))), net_to_pay: D(sum(g => Math.max(0, C(g.net)))), owed_to_us: D(sum(g => Math.max(0, -C(g.net)))), count: sum(g => g.count), paid_month: D(cents(paidMonth)), paid_month_count: paidMonth.length, paid_range: D(cents(paidRange)), paid_range_count: paidRange.length },
     brokers: Object.values(bmap).map(b => ({ id: b.id, name: b.company_name || b.name || ('Broker ' + b.id) })).sort((a, b) => String(a.name).localeCompare(String(b.name))),
     groups: list
   }
@@ -169,6 +197,50 @@ async function listChargebacks(who) {
     const status = c.voided ? 'voided' : rem <= 0 ? 'applied' : applied > 0 ? 'partial' : 'open'
     return { ...c, applied: D(applied), remaining: c.voided ? 0 : D(Math.max(0, rem)), status, can_void: !!who.isAdmin && !c.voided && applied === 0 }
   }) }
+}
+
+// ---------------------------------------------------------------- one broker's account (month by month, aging, chargebacks, payments)
+async function brokerProfile(who, brokerId, monthParam) {
+  const id = Number(brokerId)
+  const { deals, bmap, CB, PM, used } = await gather()
+  if (!bmap[id]) throw new Bad('That broker was not found.', 404)
+  const mine = deals.filter(r => Number(r.broker_id) === id && r.check_amount !== null && r.check_amount !== undefined && r.check_amount !== '')
+  const mineCB = CB.filter(c => !c.voided && Number(c.broker_id) === id)
+  const pms = PM.filter(p => Number(p.broker_id) === id)
+  const live = pms.filter(p => !p.voided)
+  const payOf = {}
+  for (const p of live) for (const d of p.deals) payOf[d.deal_number] = p
+  const outRows = mine.filter(r => !r.check_paid_at)
+  const group = groupFor(id, bmap, outRows, CB, used)
+  const M = {}
+  const mo = k => (M[k] = M[k] || { month: k, earned_c: 0, earned_n: 0, paid_c: 0, paid_n: 0, added_c: 0, ded_c: 0, owed_c: 0 })
+  for (const r of mine) {
+    const sk = String(r.sold_date || '').slice(0, 7)
+    if (sk.length === 7) { const m = mo(sk); m.earned_c += C(r.check_amount); m.earned_n++; if (!r.check_paid_at) m.owed_c += C(r.check_amount) }
+    if (r.check_paid_at) { const pk = String(r.check_paid_at).slice(0, 7); if (pk.length === 7) { const m = mo(pk); m.paid_c += C(r.check_amount); m.paid_n++ } }
+  }
+  for (const c of mineCB) { const k = String(c.created_at).slice(0, 7); if (k.length === 7) mo(k).added_c += C(c.amount) }
+  for (const p of live) { const k = String(p.at).slice(0, 7); if (k.length === 7) for (const a of p.chargebacks_applied || []) mo(k).ded_c += C(a.amount) }
+  const months = Object.values(M).sort((a, b) => b.month.localeCompare(a.month)).slice(0, 36).map(x => ({ month: x.month, earned: D(x.earned_c), earned_count: x.earned_n, paid: D(x.paid_c), paid_count: x.paid_n, chargebacks_added: D(x.added_c), chargebacks_deducted: D(x.ded_c), owed: D(x.owed_c) }))
+  const cur = new Date().toISOString().slice(0, 7)
+  const key = monthOk(monthParam) || (months.some(m => m.month === cur) ? cur : (months[0] ? months[0].month : cur))
+  const inM = x => String(x || '').slice(0, 7) === key
+  const row = r => { const p = payOf[r.deal_number]; return { deal_number: r.deal_number, customer_name: r.customer_name || '', vehicle_desc: r.vehicle_desc || '', sold_date: r.sold_date || null, amount: D(C(r.check_amount)), paid: !!r.check_paid_at, paid_at: r.check_paid_at || null, method: r.check_paid_at ? (p ? p.method : (r.check_ref ? 'check' : 'other')) : null, days: r.check_paid_at ? null : days(r.sold_date) } }
+  const mm = months.find(m => m.month === key) || { earned: 0, earned_count: 0, paid: 0, paid_count: 0, chargebacks_added: 0, chargebacks_deducted: 0, owed: 0 }
+  const newest = (a, b) => String(b.at || b.created_at).localeCompare(String(a.at || a.created_at))
+  const month = {
+    key, earned: mm.earned, earned_count: mm.earned_count, paid: mm.paid, paid_count: mm.paid_count, chargebacks_added: mm.chargebacks_added, chargebacks_deducted: mm.chargebacks_deducted, owed: mm.owed,
+    cash_sent: D(live.filter(p => inM(p.at)).reduce((t, p) => t + C(p.net), 0)),
+    sold: mine.filter(r => inM(r.sold_date)).sort((a, b) => String(a.sold_date).localeCompare(String(b.sold_date)) || String(a.deal_number).localeCompare(String(b.deal_number))).map(row),
+    paid_deals: mine.filter(r => inM(r.check_paid_at)).sort((a, b) => String(a.check_paid_at).localeCompare(String(b.check_paid_at))).map(row),
+    payments: pms.filter(p => inM(p.at)).sort(newest).map(p => payView(p, who)),
+    chargebacks_added_list: mineCB.filter(c => inM(c.created_at)).sort(newest).map(c => ({ id: c.id, description: c.description, amount: c.amount, deal_number: c.deal_number || null, created_at: c.created_at })),
+    chargebacks_deducted_list: live.filter(p => inM(p.at)).flatMap(p => (p.chargebacks_applied || []).map(a => ({ id: a.id, description: a.description, amount: a.amount, at: p.at, method: p.method })))
+  }
+  const sum = f => mine.reduce((t, r) => t + f(r), 0)
+  const lifetime = { earned: D(sum(r => C(r.check_amount))), paid: D(sum(r => (r.check_paid_at ? C(r.check_amount) : 0))), owed: group.gross, chargebacks_total: D(mineCB.reduce((t, c) => t + C(c.amount), 0)), chargebacks_deducted: D(live.reduce((t, p) => t + C(p.chargeback_total), 0)), cash_sent: D(live.reduce((t, p) => t + C(p.net), 0)) }
+  const cbs = (await listChargebacks(who)).items.filter(c => Number(c.broker_id) === id)
+  return { broker: { id, name: group.broker_name, email: group.email, phone: group.phone }, presets: CHARGEBACK_PRESETS, group, aging: aging(outRows.map(r => ({ amount_c: C(r.check_amount), days: days(r.sold_date) }))), lifetime, months, month, chargebacks: cbs, payments: pms.slice().sort(newest).slice(0, 200).map(p => payView(p, who)) }
 }
 
 // ---------------------------------------------------------------- marking checks paid
@@ -370,7 +442,8 @@ export async function handleAccounting(req, res, action) {
   const body = req.body || {}
   const m = req.method
   try {
-    if (m === 'GET' && action === 'acct_summary') return ok(res, await summary(who))
+    if (m === 'GET' && action === 'acct_summary') return ok(res, await summary(who, rangeOpts(req.query || {})))
+    if (m === 'GET' && action === 'acct_broker') return ok(res, await brokerProfile(who, (req.query || {}).broker_id, (req.query || {}).month))
     if (m === 'GET' && action === 'acct_chargebacks') return ok(res, await listChargebacks(who))
     if (m === 'GET' && action === 'acct_payments') return ok(res, await listPayments(who))
     if (m === 'GET' && action === 'acct_users') return ok(res, await listUsers(who))

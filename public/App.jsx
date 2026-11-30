@@ -2155,81 +2155,255 @@ function AcctUsers({}){
   </div>;
 }
 
+// ---- date ranges, the 30 / 60 / 90 chart, and a broker's account page ----
+const acctYmd=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const acctRanges=[['all','All time'],['this_month','This month'],['last_month','Last month'],['d30','Last 30 days'],['d60','Last 60 days'],['d90','Last 90 days'],['past_due','Past due (30+ days)'],['over90','Over 90 days'],['custom','Custom']];
+function acctRange(key,cf,ct){const t=new Date(),Y=t.getFullYear(),M=t.getMonth(),Dd=t.getDate();const back=n=>acctYmd(new Date(Y,M,Dd-n));
+  if(key==='this_month')return{from:acctYmd(new Date(Y,M,1)),to:acctYmd(new Date(Y,M+1,0))};
+  if(key==='last_month')return{from:acctYmd(new Date(Y,M-1,1)),to:acctYmd(new Date(Y,M,0))};
+  if(key==='d30'||key==='d60'||key==='d90')return{from:back(+key.slice(1)),to:acctYmd(new Date(Y,M,Dd))};
+  if(key==='past_due')return{from:'',to:back(31)};
+  if(key==='over90')return{from:'',to:back(91)};
+  if(key==='custom')return{from:cf||'',to:ct||''};
+  return{from:'',to:''};}
+const acctDayLong=s=>{if(!s)return '';const p=String(s).slice(0,10).split('-');const d=new Date(+p[0],+p[1]-1,+p[2]);return isNaN(d)?String(s):d.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});};
+const acctMonthName=m=>{const p=String(m).split('-');const d=new Date(+p[0],+p[1]-1,1);return isNaN(d)?String(m):d.toLocaleDateString('en-US',{month:'long',year:'numeric'});};
+const acctDollars=n=>'$'+Math.round(Number(n)||0).toLocaleString('en-US');
+const acctHow=m=>m==='check'?'check':m==='zelle'?'Zelle':'recorded outside Accounting';
+function acctDownload(name,rows){const nl=String.fromCharCode(10),dq=String.fromCharCode(34);const esc=v=>{const s=String(v==null?'':v);return (s.indexOf(',')>=0||s.indexOf(dq)>=0||s.indexOf(nl)>=0)?dq+s.split(dq).join(dq+dq)+dq:s;};const url=URL.createObjectURL(new Blob([rows.map(r=>r.map(esc).join(',')).join(nl)],{type:'text/csv'}));const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);}
+const acctNameLink={background:'none',border:'none',padding:0,cursor:'pointer',fontWeight:800,fontSize:16,color:'#1D4ED8',textAlign:'left',fontFamily:'inherit'};
+
+// What is owed, by how long it has been waiting
+function AcctAging({aging,active,onPick,title}){
+  const b=aging.buckets,max=Math.max(1,...b.map(x=>x.amount));
+  const color={current:'#10B981',d31_60:'#F59E0B',d61_90:'#F97316',d90_plus:'#DC2626'};
+  return <div style={{...acctBox,padding:16,marginBottom:16}}>
+    <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',gap:8,marginBottom:12}}><div style={{fontSize:13,fontWeight:700,color:'#374151'}}>{title||'What is owed, by age'}</div><div style={{fontSize:12,color:'#6B7280'}}>Past due (over 30 days): <b style={{color:aging.past_due>0?'#B91C1C':'#047857'}}>{acctMoney(aging.past_due)}</b></div></div>
+    <div style={{display:'grid',gridTemplateColumns:'repeat(4,minmax(0,1fr))',gap:10}}>
+      {b.map(x=>{const on=active===x.key;const h=x.amount>0?Math.max(6,Math.round(x.amount/max*90)):2;return <button key={x.key} type='button' disabled={!onPick} aria-pressed={on} aria-label={x.label+': '+acctMoney(x.amount)+', '+x.count+' check'+(x.count===1?'':'s')} onClick={()=>onPick&&onPick(on?'':x.key)} style={{background:on?'#EFF6FF':'#fff',border:'2px solid '+(on?'#1D4ED8':'#E5E7EB'),borderRadius:10,padding:'8px 4px',cursor:onPick?'pointer':'default',textAlign:'center',minWidth:0,fontFamily:'inherit'}}>
+        <div style={{height:96,display:'flex',alignItems:'flex-end',justifyContent:'center'}}><div style={{width:'60%',maxWidth:46,height:h,background:color[x.key],borderRadius:'6px 6px 0 0',opacity:x.amount>0?1:0.25}}/></div>
+        <div style={{fontWeight:800,fontSize:13,marginTop:6,color:'#111827'}}>{acctDollars(x.amount)}</div>
+        <div style={{fontSize:11,fontWeight:700,color:'#374151'}}>{x.label}</div>
+        <div style={{fontSize:11,color:'#6B7280'}}>{x.count} check{x.count===1?'':'s'}</div>
+      </button>;})}
+    </div>
+    {onPick&&<div style={{fontSize:11,color:'#6B7280',marginTop:8}}>{active?'Showing only this age. Click the bar again to clear.':'Click a bar to see only those checks.'}</div>}
+  </div>;
+}
+
+// One broker with what they are owed, their open chargebacks, and the buttons to pay
+function AcctGroupCard({g,sel,toggle,toggleAll,onPay,onChargeback,onOpen}){
+  const ps=g.deals.filter(d=>sel[g.broker_id]&&sel[g.broker_id][d.deal_number]);
+  const stat={fontSize:13};
+  return <div style={{...acctBox,marginBottom:16,overflow:'hidden'}}>
+    <div style={{padding:'14px 18px',display:'flex',flexWrap:'wrap',gap:'8px 18px',justifyContent:'space-between',alignItems:'center'}}>
+      <div style={{minWidth:0}}>{onOpen?<button type='button' aria-label={'Open account for '+g.broker_name} onClick={()=>onOpen(g.broker_id)} style={acctNameLink}>{g.broker_name}</button>:<div style={{fontWeight:800,fontSize:16}}>{g.broker_name}</div>}<div style={{fontSize:12,color:'#6B7280'}}>{[g.email,g.phone].filter(Boolean).join('  \u00B7  ')}</div></div>
+      <div style={{display:'flex',gap:'4px 18px',flexWrap:'wrap'}}><span style={stat}>Owed <b>{acctMoney(g.gross)}</b></span>{g.chargebacks>0&&<span style={{...stat,color:'#B91C1C'}}>Chargebacks <b>-{acctMoney(g.chargebacks)}</b></span>}<span style={stat}>Net <b style={{color:g.net<0?'#B91C1C':'#047857'}}>{acctMoney(g.net)}</b></span></div>
+    </div>
+    {g.open_chargebacks.length>0&&<div style={{padding:'8px 18px',background:'#FEF2F2',fontSize:12,color:'#991B1B'}}><b>Open chargebacks:</b> {g.open_chargebacks.map(c=>c.description+' ('+acctMoney(c.remaining)+')').join('  \u00B7  ')}</div>}
+    {g.deals.length===0?<div style={{padding:'14px 18px',fontSize:13,color:'#6B7280',borderTop:'1px solid #F3F4F6'}}>No checks waiting.{g.net<0?' This broker owes '+acctMoney(-g.net)+' in chargebacks, which will come off their next check.':''}</div>:g.deals.map(d=><div key={d.deal_number} style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:'8px 14px',padding:'10px 18px',borderTop:'1px solid #F3F4F6'}}>
+      <input type='checkbox' checked={!!(sel[g.broker_id]&&sel[g.broker_id][d.deal_number])} onChange={()=>toggle(g.broker_id,d.deal_number)} aria-label={'Select deal '+d.deal_number} style={{width:18,height:18}}/>
+      <div style={{flex:'1 1 200px',minWidth:0}}><div style={{fontWeight:700,fontSize:14}}>#{d.deal_number} <span style={{fontWeight:500,color:'#6B7280'}}>{d.customer_name}</span></div><div style={{fontSize:12,color:'#6B7280'}}>{d.vehicle_desc}{d.stock_num?'  \u00B7  Stock '+d.stock_num:''}</div></div>
+      <div style={{fontSize:12,color:'#6B7280'}}>Sold {acctDay(d.sold_date)}{d.days!==null&&<span style={{marginLeft:6,fontSize:11,fontWeight:700,padding:'1px 8px',borderRadius:10,background:d.days>=14?'#FEE2E2':d.days>=7?'#FEF3C7':'#F3F4F6',color:d.days>=14?'#991B1B':d.days>=7?'#92400E':'#4B5563'}}>{d.days} day{d.days===1?'':'s'}</span>}</div>
+      <div style={{fontWeight:800,fontSize:15,minWidth:90,textAlign:'right'}}>{acctMoney(d.amount)}</div>
+      <div style={{display:'flex',gap:6}}><Btn size='sm' variant='outline' onClick={()=>onPay(g,[d],'check')}>Check cut</Btn><Btn size='sm' variant='outline' onClick={()=>onPay(g,[d],'zelle')}>Zelle sent</Btn></div>
+    </div>)}
+    {g.deals.length>0&&<div style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:'8px 12px',padding:'12px 18px',borderTop:'1px solid #F3F4F6',background:'#F8FAFC'}}>
+      <label style={{display:'flex',alignItems:'center',gap:8,fontSize:13,cursor:'pointer'}}><input type='checkbox' checked={ps.length===g.deals.length} onChange={()=>toggleAll(g)} style={{width:18,height:18}}/>Select all</label>
+      <Btn size='sm' variant='success' disabled={ps.length===0} onClick={()=>onPay(g,ps,'check')}>Check cut ({ps.length})</Btn><Btn size='sm' variant='success' disabled={ps.length===0} onClick={()=>onPay(g,ps,'zelle')}>Zelle sent ({ps.length})</Btn>
+      <Btn size='sm' variant='outline' onClick={()=>onChargeback(g.broker_id)}>+ Chargeback</Btn>
+    </div>}
+  </div>;
+}
+
+function AcctBrokerProfile({id,who,onBack,onChanged}){
+  const isAdmin=who==='admin';
+  const[d,setD]=useState(null),[err,setErr]=useState(''),[month,setMonth]=useState(''),[sel,setSel]=useState({}),[payFor,setPayFor]=useState(null),[cbOpen,setCbOpen]=useState(false),[confirm,setConfirm]=useState(null),[toast,setToast]=useState('');
+  const flash=useRef(null);
+  function say(t){setToast(t);clearTimeout(flash.current);flash.current=setTimeout(()=>setToast(''),6000);}
+  const load=useCallback(async()=>{try{setD(await apiFetch('admins?action=acct_broker&broker_id='+id+(month?'&month='+month:'')));setErr('');}catch(e){setErr(e.message);}},[id,month]);
+  useEffect(()=>{load();},[load]);
+  const back=<button type='button' onClick={onBack} style={{background:'none',border:'none',cursor:'pointer',color:'#1D4ED8',fontWeight:700,fontSize:14,padding:'0 0 12px',fontFamily:'inherit'}}>{'\u2190 Back to the dashboard'}</button>;
+  if(!d)return <div>{back}<div style={{...acctBox,padding:24,color:err?'#B91C1C':'#6B7280'}}>{err||'Loading this account...'}</div></div>;
+  const g=d.group,L=d.lifetime,mo=d.month,mname=acctMonthName(mo.key);
+  const monthKeys=d.months.map(m=>m.month);if(monthKeys.indexOf(mo.key)<0)monthKeys.unshift(mo.key);
+  function refresh(){load();if(onChanged)onChanged();}
+  function toggle(b,dn){setSel(s=>{const cur={...(s[b]||{})};if(cur[dn])delete cur[dn];else cur[dn]=true;return{...s,[b]:cur};});}
+  function toggleAll(x){const all=x.deals.length>0&&x.deals.every(q=>sel[x.broker_id]&&sel[x.broker_id][q.deal_number]);setSel(s=>({...s,[x.broker_id]:all?{}:Object.fromEntries(x.deals.map(q=>[q.deal_number,true]))}));}
+  const th=(i)=>({textAlign:i?'right':'left',fontSize:11,fontWeight:700,color:'#6B7280',textTransform:'uppercase',padding:'8px 12px',borderBottom:'2px solid #E5E7EB',whiteSpace:'nowrap'});
+  const td=(i)=>({textAlign:i?'right':'left',padding:'10px 12px',borderBottom:'1px solid #F3F4F6',fontSize:13,whiteSpace:'nowrap'});
+  const tile={...acctBox,padding:'12px 14px',minWidth:0};
+  const stat=(label,val,sub,color)=><div style={tile}><div style={{fontSize:11,fontWeight:700,color:'#6B7280',textTransform:'uppercase'}}>{label}</div><div style={{fontSize:20,fontWeight:800,color:color||'#111827'}}>{val}</div>{sub&&<div style={{fontSize:11,color:'#6B7280'}}>{sub}</div>}</div>;
+  const badge=(t,bg,fg)=><span style={{fontSize:11,fontWeight:700,padding:'2px 10px',borderRadius:10,background:bg,color:fg,whiteSpace:'nowrap'}}>{t}</span>;
+  const dealRow=(x,i,paidView)=><div key={x.deal_number+(paidView?'p':'s')} style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:'6px 14px',padding:'10px 18px',borderTop:i?'1px solid #F3F4F6':'none'}}>
+    <div style={{flex:'1 1 220px',minWidth:0}}><div style={{fontWeight:700,fontSize:14}}>#{x.deal_number} <span style={{fontWeight:500,color:'#6B7280'}}>{x.customer_name}</span></div><div style={{fontSize:12,color:'#6B7280'}}>{x.vehicle_desc}{x.sold_date?'  \u00B7  Sold '+acctDayLong(x.sold_date):''}</div></div>
+    <div style={{minWidth:150}}>{x.paid?badge('Paid '+acctDayLong(x.paid_at)+' ('+acctHow(x.method)+')','#D1FAE5','#065F46'):badge('Owed'+(x.days!==null?', '+x.days+' day'+(x.days===1?'':'s'):''),x.days>30?'#FEE2E2':'#FEF3C7',x.days>30?'#991B1B':'#92400E')}</div>
+    <div style={{fontWeight:800,minWidth:90,textAlign:'right'}}>{acctMoney(x.amount)}</div>
+  </div>;
+  function statement(){
+    const rows=[['Broker',d.broker.name],['Month',mname],[],['Deals sold in the month'],['Deal','Customer','Vehicle','Sold','Amount','Status','Paid on','How']];
+    mo.sold.forEach(x=>rows.push([x.deal_number,x.customer_name,x.vehicle_desc,x.sold_date,x.amount.toFixed(2),x.paid?'Paid':'Owed',x.paid?String(x.paid_at).slice(0,10):'',x.paid?acctHow(x.method):'']));
+    rows.push([],['Checks paid in the month'],['Deal','Customer','Vehicle','Sold','Amount','Paid on','How']);
+    mo.paid_deals.forEach(x=>rows.push([x.deal_number,x.customer_name,x.vehicle_desc,x.sold_date,x.amount.toFixed(2),String(x.paid_at).slice(0,10),acctHow(x.method)]));
+    rows.push([],['Payments sent'],['Date','How','Reference','Deals','Checks total','Chargebacks deducted','Amount sent']);
+    mo.payments.filter(p=>!p.voided).forEach(p=>rows.push([String(p.at).slice(0,10),p.method==='check'?'Check cut':'Zelle sent',p.reference||'',p.deals.map(x=>x.deal_number).join(' '),p.gross.toFixed(2),p.chargeback_total.toFixed(2),p.net.toFixed(2)]));
+    rows.push([],['Chargebacks added'],['Date','Description','Deal','Amount']);
+    mo.chargebacks_added_list.forEach(c=>rows.push([String(c.created_at).slice(0,10),c.description,c.deal_number||'',Number(c.amount).toFixed(2)]));
+    rows.push([],['Chargebacks deducted'],['Date','Description','How','Amount']);
+    mo.chargebacks_deducted_list.forEach(c=>rows.push([String(c.at).slice(0,10),c.description,c.method==='check'?'Check cut':'Zelle sent',Number(c.amount).toFixed(2)]));
+    rows.push([],['Summary'],['Earned',mo.earned.toFixed(2)],['Paid (checks)',mo.paid.toFixed(2)],['Amount sent',mo.cash_sent.toFixed(2)],['Chargebacks added',mo.chargebacks_added.toFixed(2)],['Chargebacks deducted',mo.chargebacks_deducted.toFixed(2)],['Still owed from this month',mo.owed.toFixed(2)]);
+    acctDownload('statement-'+d.broker.name.replace(/[^A-Za-z0-9]+/g,'-')+'-'+mo.key+'.csv',rows);
+  }
+  return <div>
+    {back}
+    <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',gap:12,marginBottom:14}}>
+      <div><h2 style={{margin:0,fontSize:22,fontWeight:800}}>{d.broker.name}</h2><div style={{fontSize:13,color:'#6B7280'}}>{[d.broker.email,d.broker.phone].filter(Boolean).join('  \u00B7  ')||'No contact details on file'}</div></div>
+      <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><Btn variant='outline' size='sm' onClick={()=>setCbOpen(true)}>+ Chargeback</Btn><Btn variant='outline' size='sm' onClick={statement}>{'Download '+mname+' statement (CSV)'}</Btn></div>
+    </div>
+    {toast&&<div style={{background:'#ECFDF5',border:'1px solid #A7F3D0',color:'#065F46',borderRadius:10,padding:'10px 14px',fontSize:14,fontWeight:600,marginBottom:14}}>{toast}</div>}
+    {err&&<div style={{color:'#B91C1C',fontSize:14,marginBottom:12}}>{err}</div>}
+    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(200px,1fr))',gap:16,marginBottom:16}}>
+      <Card label='Owed now' value={acctMoney(g.gross)} accent='#F59E0B' sub={g.count+' check'+(g.count===1?'':'s')+' waiting'}/>
+      <Card label='Chargebacks to deduct' value={acctMoney(g.chargebacks)} accent='#EF4444' sub={g.open_chargebacks.length+' open'}/>
+      <Card label='Net to pay' value={acctMoney(g.net)} accent='#3B82F6' sub={g.net<0?'This broker owes us':'After chargebacks'}/>
+      <Card label='Paid, all time' value={acctMoney(L.paid)} accent='#10B981' sub={'of '+acctMoney(L.earned)+' earned'}/>
+    </div>
+    <AcctAging aging={d.aging} title='What is owed to this broker, by age'/>
+    {g.deals.length>0&&<AcctGroupCard g={g} sel={sel} toggle={toggle} toggleAll={toggleAll} onPay={(x,deals,method)=>setPayFor({g:x,deals,method})} onChargeback={()=>setCbOpen(true)}/>}
+    {g.deals.length===0&&<div style={{...acctBox,padding:16,marginBottom:16,fontSize:14,color:'#6B7280'}}>No checks are waiting for this broker.</div>}
+
+    <div style={{...acctBox,overflow:'hidden',marginBottom:16}}>
+      <div style={{padding:'14px 18px 6px',fontWeight:700,fontSize:13,color:'#374151'}}>Month by month</div>
+      {d.months.length===0?<div style={{padding:'6px 18px 16px',fontSize:13,color:'#6B7280'}}>No activity yet.</div>:<div style={{overflowX:'auto'}}><table style={{width:'100%',borderCollapse:'collapse',minWidth:640}}>
+        <thead><tr>{['Month','Earned','Paid','Chargebacks added','Chargebacks deducted','Still owed'].map((h,i)=><th key={h} style={th(i)}>{h}</th>)}</tr></thead>
+        <tbody>{d.months.map(m=><tr key={m.month} style={{background:m.month===mo.key?'#EFF6FF':'transparent'}}>
+          <td style={td(0)}><button type='button' aria-label={'Show '+acctMonthName(m.month)} onClick={()=>setMonth(m.month)} style={{background:'none',border:'none',padding:0,cursor:'pointer',fontWeight:700,color:'#1D4ED8',fontFamily:'inherit',fontSize:13}}>{acctMonthName(m.month)}</button></td>
+          <td style={td(1)}>{acctMoney(m.earned)} <span style={{color:'#9CA3AF'}}>({m.earned_count})</span></td><td style={td(1)}>{acctMoney(m.paid)} <span style={{color:'#9CA3AF'}}>({m.paid_count})</span></td>
+          <td style={{...td(1),color:m.chargebacks_added>0?'#B91C1C':'#6B7280'}}>{m.chargebacks_added>0?'-':''}{acctMoney(m.chargebacks_added)}</td><td style={td(1)}>{acctMoney(m.chargebacks_deducted)}</td><td style={{...td(1),fontWeight:700,color:m.owed>0?'#92400E':'#6B7280'}}>{acctMoney(m.owed)}</td></tr>)}</tbody>
+      </table></div>}
+    </div>
+
+    <div style={{...acctBox,padding:'16px 0',marginBottom:16}}>
+      <div style={{padding:'0 18px',display:'flex',justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',gap:10,marginBottom:12}}>
+        <h3 style={{margin:0,fontSize:17,fontWeight:800}}>{mname}</h3>
+        <label style={{display:'flex',alignItems:'center',gap:8,fontSize:13}}>Month <select value={mo.key} onChange={e=>setMonth(e.target.value)} aria-label='Choose a month' style={{...acctInput,width:'auto',padding:'6px 10px',fontSize:14}}>{monthKeys.map(k=><option key={k} value={k}>{acctMonthName(k)}</option>)}</select></label>
+      </div>
+      <div style={{padding:'0 18px',display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(150px,1fr))',gap:10,marginBottom:12}}>
+        {stat('Earned',acctMoney(mo.earned),mo.earned_count+' deal'+(mo.earned_count===1?'':'s')+' sold')}
+        {stat('Paid (checks)',acctMoney(mo.paid),mo.paid_count+' check'+(mo.paid_count===1?'':'s')+' paid','#047857')}
+        {stat('Amount sent',acctMoney(mo.cash_sent),'after chargebacks')}
+        {stat('Chargebacks added',acctMoney(mo.chargebacks_added),'','#B91C1C')}
+        {stat('Chargebacks deducted',acctMoney(mo.chargebacks_deducted))}
+        {stat('Still owed',acctMoney(mo.owed),'from deals sold this month',mo.owed>0?'#92400E':'#047857')}
+      </div>
+      <div style={{padding:'6px 18px',fontWeight:700,fontSize:13,color:'#374151'}}>{'Deals sold in '+mname}</div>
+      {mo.sold.length===0?<div style={{padding:'4px 18px 10px',fontSize:13,color:'#6B7280'}}>No deals sold this month.</div>:mo.sold.map((x,i)=>dealRow(x,i,false))}
+      <div style={{padding:'12px 18px 6px',fontWeight:700,fontSize:13,color:'#374151',borderTop:'1px solid #F3F4F6'}}>{'Checks paid in '+mname}</div>
+      {mo.paid_deals.length===0?<div style={{padding:'4px 18px 10px',fontSize:13,color:'#6B7280'}}>No checks were paid this month.</div>:mo.paid_deals.map((x,i)=>dealRow(x,i,true))}
+      <div style={{padding:'12px 18px 6px',fontWeight:700,fontSize:13,color:'#374151',borderTop:'1px solid #F3F4F6'}}>Payments sent</div>
+      {mo.payments.length===0?<div style={{padding:'4px 18px 10px',fontSize:13,color:'#6B7280'}}>No payments were sent through Accounting this month.</div>:mo.payments.map((p,i)=><div key={p.id} style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:'6px 14px',padding:'10px 18px',borderTop:i?'1px solid #F3F4F6':'none',opacity:p.voided?0.55:1}}><div style={{flex:'1 1 220px',minWidth:0}}><div style={{fontWeight:700}}>{acctStamp(p.at)} {badge(p.method==='check'?'Check cut':'Zelle sent',p.method==='check'?'#DBEAFE':'#EDE9FE',p.method==='check'?'#1E40AF':'#5B21B6')}{p.voided&&<span style={{marginLeft:6}}>{badge('UNDONE','#E5E7EB','#4B5563')}</span>}</div><div style={{fontSize:12,color:'#6B7280'}}>{p.deals.map(x=>'#'+x.deal_number).join(', ')}{p.reference?'  \u00B7  '+p.reference:''}</div></div><div style={{textAlign:'right',minWidth:120}}><div style={{fontWeight:800}}>{acctMoney(p.net)}</div>{p.chargeback_total>0&&<div style={{fontSize:11,color:'#6B7280'}}>{acctMoney(p.gross)} less {acctMoney(p.chargeback_total)}</div>}</div></div>)}
+      <div style={{padding:'12px 18px 6px',fontWeight:700,fontSize:13,color:'#374151',borderTop:'1px solid #F3F4F6'}}>Chargebacks this month</div>
+      {mo.chargebacks_added_list.length===0&&mo.chargebacks_deducted_list.length===0?<div style={{padding:'4px 18px 10px',fontSize:13,color:'#6B7280'}}>No chargebacks were added or deducted this month.</div>:<div>{mo.chargebacks_added_list.map(c=><div key={'a'+c.id} style={{display:'flex',flexWrap:'wrap',justifyContent:'space-between',gap:8,padding:'8px 18px',fontSize:13}}><span>{badge('Added','#FEE2E2','#991B1B')} {c.description}{c.deal_number?'  \u00B7  Deal #'+c.deal_number:''} <span style={{color:'#6B7280'}}>{acctDayLong(c.created_at)}</span></span><b style={{color:'#B91C1C'}}>-{acctMoney(c.amount)}</b></div>)}{mo.chargebacks_deducted_list.map((c,i)=><div key={'d'+c.id+i} style={{display:'flex',flexWrap:'wrap',justifyContent:'space-between',gap:8,padding:'8px 18px',fontSize:13}}><span>{badge('Deducted','#D1FAE5','#065F46')} {c.description} <span style={{color:'#6B7280'}}>{acctDayLong(c.at)} ({c.method==='check'?'check':'Zelle'})</span></span><b>{acctMoney(c.amount)}</b></div>)}</div>}
+    </div>
+
+    <div style={{...acctBox,overflow:'hidden',marginBottom:16}}>
+      <div style={{padding:'14px 18px 6px',fontWeight:700,fontSize:13,color:'#374151'}}>All chargebacks</div>
+      {d.chargebacks.length===0?<div style={{padding:'4px 18px 14px',fontSize:13,color:'#6B7280'}}>No chargebacks.</div>:d.chargebacks.map((c,i)=><div key={c.id} style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:'6px 14px',padding:'10px 18px',borderTop:i?'1px solid #F3F4F6':'none',opacity:c.voided?0.55:1}}>
+        <div style={{flex:'1 1 240px',minWidth:0}}><div style={{fontWeight:700}}>{c.description}</div><div style={{fontSize:12,color:'#6B7280'}}>{acctStamp(c.created_at)} by {c.created_by}{c.deal_number?'  \u00B7  Deal #'+c.deal_number:''}</div></div>
+        {badge(c.status==='open'?'To deduct':c.status==='partial'?'Partly deducted':c.status==='applied'?'Deducted':'Voided',c.status==='open'?'#FEE2E2':c.status==='partial'?'#FEF3C7':c.status==='applied'?'#D1FAE5':'#E5E7EB',c.status==='open'?'#991B1B':c.status==='partial'?'#92400E':c.status==='applied'?'#065F46':'#4B5563')}
+        <div style={{fontWeight:800,minWidth:90,textAlign:'right'}}>{acctMoney(c.amount)}</div>
+        {c.can_void&&<Btn size='sm' variant='outline' style={{color:'#B91C1C'}} onClick={()=>setConfirm({title:'Void this chargeback?',text:'The '+acctMoney(c.amount)+' chargeback ('+c.description+') will no longer be deducted.',confirmText:'Void chargeback',danger:true,run:async()=>{await apiFetch('admins?action=acct_chargeback_void',{method:'POST',body:{id:c.id}});say('Chargeback voided.');refresh();}})}>Void</Btn>}
+      </div>)}
+    </div>
+
+    <div style={{...acctBox,overflow:'hidden',marginBottom:16}}>
+      <div style={{padding:'14px 18px 6px',fontWeight:700,fontSize:13,color:'#374151'}}>All payments</div>
+      {d.payments.length===0?<div style={{padding:'4px 18px 14px',fontSize:13,color:'#6B7280'}}>No payments recorded in Accounting yet.</div>:d.payments.map((p,i)=><div key={p.id} style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:'6px 14px',padding:'10px 18px',borderTop:i?'1px solid #F3F4F6':'none',opacity:p.voided?0.55:1}}>
+        <div style={{flex:'1 1 240px',minWidth:0}}><div style={{fontWeight:700}}>{acctStamp(p.at)} {badge(p.method==='check'?'Check cut':'Zelle sent',p.method==='check'?'#DBEAFE':'#EDE9FE',p.method==='check'?'#1E40AF':'#5B21B6')}{p.voided&&<span style={{marginLeft:6}}>{badge('UNDONE','#E5E7EB','#4B5563')}</span>}</div><div style={{fontSize:12,color:'#6B7280'}}>{p.deals.map(x=>'#'+x.deal_number).join(', ')}{p.reference?'  \u00B7  '+p.reference:''}{'  \u00B7  by '+p.by}</div></div>
+        <div style={{textAlign:'right',minWidth:120}}><div style={{fontWeight:800}}>{acctMoney(p.net)}</div>{p.chargeback_total>0&&<div style={{fontSize:11,color:'#6B7280'}}>{acctMoney(p.gross)} less {acctMoney(p.chargeback_total)}</div>}</div>
+        {p.can_undo&&<Btn size='sm' variant='outline' style={{color:'#B91C1C'}} onClick={()=>setConfirm({title:'Undo this payment?',text:'The deals ('+p.deals.map(x=>'#'+x.deal_number).join(', ')+') go back to outstanding, and any chargebacks that were deducted become open again.',confirmText:'Undo payment',danger:true,run:async()=>{await apiFetch('admins?action=acct_payment_undo',{method:'POST',body:{id:p.id}});say('Payment undone. The deals are outstanding again.');refresh();}})}>Undo</Btn>}
+      </div>)}
+    </div>
+
+    {payFor&&<AcctPayModal g={payFor.g} deals={payFor.deals} method={payFor.method} onClose={()=>setPayFor(null)} onDone={r=>{setPayFor(null);setSel({});say('\u2713 '+(r.method==='check'?'Check cut':'Zelle sent')+' for '+r.broker_name+': '+acctMoney(r.net)+(r.chargeback_total>0?' (after '+acctMoney(r.chargeback_total)+' of chargebacks)':'')+'.');refresh();}}/>}
+    {cbOpen&&<AcctChargebackModal brokers={[{id:d.broker.id,name:d.broker.name}]} presets={d.presets} brokerId={d.broker.id} onClose={()=>setCbOpen(false)} onSaved={r=>{setCbOpen(false);say('\u2713 Chargeback added: '+acctMoney(r.amount)+' ('+r.description+').');refresh();}}/>}
+    {confirm&&<AcctConfirm title={confirm.title} text={confirm.text} confirmText={confirm.confirmText} danger={confirm.danger} onClose={()=>setConfirm(null)} onConfirm={confirm.run}/>}
+  </div>;
+}
+
 function AccountingPanel({who}){
   const isAdmin=who==='admin';
   const[sub,setSub]=useState('outstanding'),[sum,setSum]=useState(null),[err,setErr]=useState(''),[sel,setSel]=useState({}),[q,setQ]=useState(''),[payFor,setPayFor]=useState(null),[cbOpen,setCbOpen]=useState(null),[toast,setToast]=useState(''),[cbs,setCbs]=useState(null),[hist,setHist]=useState(null),[onlyOpen,setOnlyOpen]=useState(true),[confirm,setConfirm]=useState(null);
+  const[rk,setRk]=useState('all'),[cf,setCf]=useState(''),[ct,setCt]=useState(''),[age,setAge]=useState(''),[profile,setProfile]=useState(null);
   const flash=useRef(null);
   function say(t){setToast(t);clearTimeout(flash.current);flash.current=setTimeout(()=>setToast(''),6000);}
-  const loadSum=useCallback(async()=>{try{setSum(await apiFetch('admins?action=acct_summary'));setErr('');}catch(e){setErr(e.message);}},[]);
+  const rng=acctRange(rk,cf,ct);
+  const badRange=!!(rng.from&&rng.to&&rng.from>rng.to);
+  const qs=[rng.from?'from='+rng.from:'',rng.to?'to='+rng.to:'',age?'age='+age:''].filter(Boolean).join('&');
+  const loadSum=useCallback(async()=>{if(badRange)return;try{setSum(await apiFetch('admins?action=acct_summary'+(qs?'&'+qs:'')));setErr('');}catch(e){setErr(e.message);}},[qs,badRange]);
   const loadCbs=useCallback(async()=>{try{const r=await apiFetch('admins?action=acct_chargebacks');setCbs(r.items);}catch(e){setErr(e.message);}},[]);
   const loadHist=useCallback(async()=>{try{const r=await apiFetch('admins?action=acct_payments');setHist(r.items);}catch(e){setErr(e.message);}},[]);
   useEffect(()=>{loadSum();const t=setInterval(loadSum,60000);return()=>clearInterval(t);},[loadSum]);
   useEffect(()=>{if(sub==='chargebacks')loadCbs();if(sub==='history')loadHist();},[sub,loadCbs,loadHist]);
   function refresh(){loadSum();if(cbs)loadCbs();if(hist)loadHist();}
+  function go(k){setProfile(null);setSub(k);}
   if(!sum)return <div style={{...acctBox,padding:24,color:err?'#B91C1C':'#6B7280'}}>{err||'Loading accounting...'}{err&&<div style={{marginTop:10}}><Btn variant='outline' onClick={loadSum}>Try again</Btn></div>}</div>;
-  const t=sum.totals;
+  const t=sum.totals,hasRange=!!(sum.range.from||sum.range.to);
   const ql=q.trim().toLowerCase();
-  const groups=sum.groups.map(g=>{if(!ql)return g;const hit=[g.broker_name].join(' ').toLowerCase().indexOf(ql)>=0;return hit?g:{...g,deals:g.deals.filter(d=>[d.deal_number,d.customer_name,d.vehicle_desc,d.stock_num].join(' ').toLowerCase().indexOf(ql)>=0)};}).filter(g=>!ql||g.broker_name.toLowerCase().indexOf(ql)>=0||g.deals.length>0);
-  const picked=g=>g.deals.filter(d=>sel[g.broker_id]&&sel[g.broker_id][d.deal_number]);
+  const groups=sum.groups.map(g=>{if(!ql)return g;const hit=g.broker_name.toLowerCase().indexOf(ql)>=0;return hit?g:{...g,deals:g.deals.filter(d=>[d.deal_number,d.customer_name,d.vehicle_desc,d.stock_num].join(' ').toLowerCase().indexOf(ql)>=0)};}).filter(g=>!ql||g.broker_name.toLowerCase().indexOf(ql)>=0||g.deals.length>0);
   function toggle(b,dn){setSel(s=>{const cur={...(s[b]||{})};if(cur[dn])delete cur[dn];else cur[dn]=true;return{...s,[b]:cur};});}
-  function toggleAll(g){const all=g.deals.length>0&&picked(g).length===g.deals.length;setSel(s=>({...s,[g.broker_id]:all?{}:Object.fromEntries(g.deals.map(d=>[d.deal_number,true]))}));}
+  function toggleAll(g){const all=g.deals.length>0&&g.deals.every(d=>sel[g.broker_id]&&sel[g.broker_id][d.deal_number]);setSel(s=>({...s,[g.broker_id]:all?{}:Object.fromEntries(g.deals.map(d=>[d.deal_number,true]))}));}
   function paid(r){setPayFor(null);setSel(s=>({...s,[r.broker_id]:{}}));say('\u2713 '+(r.method==='check'?'Check cut':'Zelle sent')+' for '+r.broker_name+': '+acctMoney(r.net)+(r.chargeback_total>0?' (after '+acctMoney(r.chargeback_total)+' of chargebacks)':'')+'.');refresh();}
-  const stat={fontSize:13};
+  const rangeText=hasRange?'Showing checks for deals sold '+(sum.range.from&&sum.range.to?acctDayLong(sum.range.from)+' to '+acctDayLong(sum.range.to):sum.range.from?'on or after '+acctDayLong(sum.range.from):'on or before '+acctDayLong(sum.range.to)):'';
+  function exportList(){const rows=[['Broker','Deal','Customer','Vehicle','Sold','Days waiting','Amount']];groups.forEach(g=>g.deals.forEach(d=>rows.push([g.broker_name,d.deal_number,d.customer_name,d.vehicle_desc,d.sold_date||'',d.days===null?'':d.days,d.amount.toFixed(2)])));acctDownload('outstanding-checks-'+acctYmd(new Date())+'.csv',rows);}
+  const link=(id,name)=><button type='button' aria-label={'Open account for '+name} onClick={()=>setProfile(id)} style={{...acctNameLink,fontSize:14}}>{name}</button>;
   return <div>
-    <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',gap:12,marginBottom:16}}><div><h2 style={{margin:0,fontSize:22,fontWeight:800}}>Accounting</h2><div style={{fontSize:13,color:'#6B7280'}}>Checks owed to brokers, payments sent, and chargebacks.</div></div><Btn variant='outline' size='sm' onClick={refresh}>Refresh</Btn></div>
-    <div role='tablist' style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:18}}>{[['outstanding','Outstanding checks'],['chargebacks','Chargebacks'],['history','Payment history']].concat(isAdmin?[['users','Accounting users']]:[]).map(([k,l])=><button key={k} type='button' role='tab' aria-selected={sub===k} onClick={()=>setSub(k)} style={acctPill(sub===k)}>{l}</button>)}</div>
+    <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',gap:12,marginBottom:16}}><div><h2 style={{margin:0,fontSize:22,fontWeight:800}}>Accounting</h2><div style={{fontSize:13,color:'#6B7280'}}>Checks owed to brokers, payments sent, and chargebacks.</div></div><Btn variant='outline' size='sm' onClick={()=>{refresh();}}>Refresh</Btn></div>
+    <div role='tablist' style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:18}}>{[['outstanding','Outstanding checks'],['chargebacks','Chargebacks'],['history','Payment history']].concat(isAdmin?[['users','Accounting users']]:[]).map(([k,l])=><button key={k} type='button' role='tab' aria-selected={sub===k&&!profile} onClick={()=>go(k)} style={acctPill(sub===k&&!profile)}>{l}</button>)}</div>
     {toast&&<div style={{background:'#ECFDF5',border:'1px solid #A7F3D0',color:'#065F46',borderRadius:10,padding:'10px 14px',fontSize:14,fontWeight:600,marginBottom:14}}>{toast}</div>}
     {err&&<div style={{color:'#B91C1C',fontSize:14,marginBottom:12}}>{err}</div>}
 
-    {sub==='outstanding'&&<div>
-      <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(210px,1fr))',gap:16,marginBottom:20}}>
-        <Card label='Outstanding checks' value={acctMoney(t.gross)} accent='#F59E0B' sub={t.count+' check'+(t.count===1?'':'s')+' waiting'}/>
-        <Card label='Chargebacks to deduct' value={acctMoney(t.chargebacks)} accent='#EF4444' sub='Open chargebacks'/>
-        <Card label='Net to pay' value={acctMoney(t.net_to_pay)} accent='#3B82F6' sub={t.owed_to_us>0?'Brokers owe us '+acctMoney(t.owed_to_us):'After chargebacks'}/>
-        <Card label='Paid this month' value={acctMoney(t.paid_month)} accent='#10B981' sub={t.paid_month_count+' check'+(t.paid_month_count===1?'':'s')}/>
+    {profile&&<AcctBrokerProfile id={profile} who={who} onBack={()=>setProfile(null)} onChanged={refresh}/>}
+
+    {!profile&&sub==='outstanding'&&<div>
+      <div style={{...acctBox,padding:'12px 14px',marginBottom:16}}>
+        <div style={{fontSize:12,fontWeight:700,color:'#374151',marginBottom:8}}>Date range <span style={{fontWeight:500,color:'#6B7280'}}>(the day the deal was sold)</span></div>
+        <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>{acctRanges.map(([k,l])=><button key={k} type='button' aria-pressed={rk===k} onClick={()=>{setRk(k);setAge('');}} style={{...acctPill(rk===k),padding:'6px 12px',fontSize:12}}>{l}</button>)}</div>
+        {rk==='custom'&&<div style={{display:'flex',gap:12,flexWrap:'wrap',alignItems:'center',marginTop:10}}><label style={{fontSize:12,fontWeight:700,color:'#374151'}}>From <input type='date' aria-label='From date' value={cf} onChange={e=>setCf(e.target.value)} style={{...acctInput,width:'auto',padding:'6px 10px',fontSize:14}}/></label><label style={{fontSize:12,fontWeight:700,color:'#374151'}}>To <input type='date' aria-label='To date' value={ct} onChange={e=>setCt(e.target.value)} style={{...acctInput,width:'auto',padding:'6px 10px',fontSize:14}}/></label></div>}
+        {badRange&&<div style={{color:'#B91C1C',fontSize:13,marginTop:8}}>The start date is after the end date.</div>}
+        {(rangeText||age)&&!badRange&&<div style={{fontSize:13,color:'#1D4ED8',fontWeight:600,marginTop:10}}>{rangeText}{rangeText&&age?'  \u00B7  ':''}{age&&('Only checks '+(sum.aging.buckets.find(b=>b.key===age)||{label:age}).label+' old')}</div>}
       </div>
-      <div style={{display:'flex',gap:10,flexWrap:'wrap',marginBottom:16}}><input value={q} onChange={e=>setQ(e.target.value)} placeholder='Search broker, deal #, customer or vehicle' aria-label='Search' style={{...acctInput,flex:'1 1 260px',width:'auto'}}/><Btn onClick={()=>setCbOpen({})}>+ Add chargeback</Btn></div>
-      {groups.length===0&&<div style={{...acctBox,padding:28,textAlign:'center',color:'#6B7280'}}>{ql?'Nothing matches that search.':'No checks are waiting. Nice and clear.'}</div>}
-      {groups.map(g=>{const ps=picked(g);return <div key={g.broker_id} style={{...acctBox,marginBottom:16,overflow:'hidden'}}>
-        <div style={{padding:'14px 18px',display:'flex',flexWrap:'wrap',gap:'8px 18px',justifyContent:'space-between',alignItems:'center'}}>
-          <div style={{minWidth:0}}><div style={{fontWeight:800,fontSize:16}}>{g.broker_name}</div><div style={{fontSize:12,color:'#6B7280'}}>{[g.email,g.phone].filter(Boolean).join('  \u00B7  ')}</div></div>
-          <div style={{display:'flex',gap:'4px 18px',flexWrap:'wrap'}}><span style={stat}>Owed <b>{acctMoney(g.gross)}</b></span>{g.chargebacks>0&&<span style={{...stat,color:'#B91C1C'}}>Chargebacks <b>-{acctMoney(g.chargebacks)}</b></span>}<span style={stat}>Net <b style={{color:g.net<0?'#B91C1C':'#047857'}}>{acctMoney(g.net)}</b></span></div>
-        </div>
-        {g.open_chargebacks.length>0&&<div style={{padding:'8px 18px',background:'#FEF2F2',fontSize:12,color:'#991B1B'}}><b>Open chargebacks:</b> {g.open_chargebacks.map(c=>c.description+' ('+acctMoney(c.remaining)+')').join('  \u00B7  ')}</div>}
-        {g.deals.length===0?<div style={{padding:'14px 18px',fontSize:13,color:'#6B7280',borderTop:'1px solid #F3F4F6'}}>No checks waiting.{g.net<0?' This broker owes '+acctMoney(-g.net)+' in chargebacks, which will come off their next check.':''}</div>:g.deals.map(d=><div key={d.deal_number} style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:'8px 14px',padding:'10px 18px',borderTop:'1px solid #F3F4F6'}}>
-          <input type='checkbox' checked={!!(sel[g.broker_id]&&sel[g.broker_id][d.deal_number])} onChange={()=>toggle(g.broker_id,d.deal_number)} aria-label={'Select deal '+d.deal_number} style={{width:18,height:18}}/>
-          <div style={{flex:'1 1 200px',minWidth:0}}><div style={{fontWeight:700,fontSize:14}}>#{d.deal_number} <span style={{fontWeight:500,color:'#6B7280'}}>{d.customer_name}</span></div><div style={{fontSize:12,color:'#6B7280'}}>{d.vehicle_desc}{d.stock_num?'  \u00B7  Stock '+d.stock_num:''}</div></div>
-          <div style={{fontSize:12,color:'#6B7280'}}>Sold {acctDay(d.sold_date)}{d.days!==null&&<span style={{marginLeft:6,fontSize:11,fontWeight:700,padding:'1px 8px',borderRadius:10,background:d.days>=14?'#FEE2E2':d.days>=7?'#FEF3C7':'#F3F4F6',color:d.days>=14?'#991B1B':d.days>=7?'#92400E':'#4B5563'}}>{d.days} day{d.days===1?'':'s'}</span>}</div>
-          <div style={{fontWeight:800,fontSize:15,minWidth:90,textAlign:'right'}}>{acctMoney(d.amount)}</div>
-          <div style={{display:'flex',gap:6}}><Btn size='sm' variant='outline' onClick={()=>setPayFor({g,deals:[d],method:'check'})}>Check cut</Btn><Btn size='sm' variant='outline' onClick={()=>setPayFor({g,deals:[d],method:'zelle'})}>Zelle sent</Btn></div>
-        </div>)}
-        {g.deals.length>0&&<div style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:'8px 12px',padding:'12px 18px',borderTop:'1px solid #F3F4F6',background:'#F8FAFC'}}>
-          <label style={{display:'flex',alignItems:'center',gap:8,fontSize:13,cursor:'pointer'}}><input type='checkbox' checked={ps.length===g.deals.length} onChange={()=>toggleAll(g)} style={{width:18,height:18}}/>Select all</label>
-          <Btn size='sm' variant='success' disabled={ps.length===0} onClick={()=>setPayFor({g,deals:ps,method:'check'})}>Check cut ({ps.length})</Btn><Btn size='sm' variant='success' disabled={ps.length===0} onClick={()=>setPayFor({g,deals:ps,method:'zelle'})}>Zelle sent ({ps.length})</Btn>
-          <Btn size='sm' variant='outline' onClick={()=>setCbOpen({broker_id:g.broker_id})}>+ Chargeback</Btn>
-        </div>}
-      </div>;})}
+      <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(210px,1fr))',gap:16,marginBottom:16}}>
+        <Card label={hasRange||age?'Checks owed (shown)':'Outstanding checks'} value={acctMoney(t.gross)} accent='#F59E0B' sub={t.count+' check'+(t.count===1?'':'s')+' waiting'}/>
+        <Card label='Chargebacks to deduct' value={acctMoney(t.chargebacks)} accent='#EF4444' sub={hasRange||age?'For the brokers shown':'Open chargebacks'}/>
+        <Card label='Net to pay' value={acctMoney(t.net_to_pay)} accent='#3B82F6' sub={t.owed_to_us>0?'Brokers owe us '+acctMoney(t.owed_to_us):'After chargebacks'}/>
+        {hasRange?<Card label='Paid in this range' value={acctMoney(t.paid_range)} accent='#10B981' sub={t.paid_range_count+' check'+(t.paid_range_count===1?'':'s')+' paid in these dates'}/>:<Card label='Paid this month' value={acctMoney(t.paid_month)} accent='#10B981' sub={t.paid_month_count+' check'+(t.paid_month_count===1?'':'s')}/>}
+      </div>
+      <AcctAging aging={sum.aging} active={age} onPick={setAge} title={hasRange?'What is owed in this range, by age':'What is owed, by age'}/>
+      <div style={{display:'flex',gap:10,flexWrap:'wrap',marginBottom:16}}><input value={q} onChange={e=>setQ(e.target.value)} placeholder='Search broker, deal #, customer or vehicle' aria-label='Search' style={{...acctInput,flex:'1 1 260px',width:'auto'}}/><Btn variant='outline' onClick={exportList}>Download list (CSV)</Btn><Btn onClick={()=>setCbOpen({})}>+ Add chargeback</Btn></div>
+      {groups.length===0&&<div style={{...acctBox,padding:28,textAlign:'center',color:'#6B7280'}}>{ql?'Nothing matches that search.':hasRange||age?'No checks match these filters.':'No checks are waiting. Nice and clear.'}</div>}
+      {groups.map(g=><AcctGroupCard key={g.broker_id} g={g} sel={sel} toggle={toggle} toggleAll={toggleAll} onPay={(x,deals,method)=>setPayFor({g:x,deals,method})} onChargeback={id=>setCbOpen({broker_id:id})} onOpen={setProfile}/>)}
     </div>}
 
-    {sub==='chargebacks'&&<div>
+    {!profile&&sub==='chargebacks'&&<div>
       <div style={{display:'flex',gap:10,flexWrap:'wrap',alignItems:'center',marginBottom:14}}><Btn onClick={()=>setCbOpen({})}>+ Add chargeback</Btn><label style={{display:'flex',alignItems:'center',gap:8,fontSize:13,cursor:'pointer'}}><input type='checkbox' checked={onlyOpen} onChange={e=>setOnlyOpen(e.target.checked)} style={{width:18,height:18}}/>Show only chargebacks still to deduct</label></div>
       <div style={{...acctBox,overflow:'hidden'}}>{cbs===null?<div style={{padding:20,color:'#6B7280'}}>Loading...</div>:(()=>{const rows=cbs.filter(c=>!onlyOpen||c.status==='open'||c.status==='partial');return rows.length===0?<div style={{padding:20,color:'#6B7280'}}>{onlyOpen?'No chargebacks are waiting to be deducted.':'No chargebacks yet.'}</div>:rows.map((c,i)=><div key={c.id} style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:'8px 14px',padding:'12px 18px',borderTop:i?'1px solid #F3F4F6':'none',opacity:c.voided?0.55:1}}>
-        <div style={{flex:'1 1 240px',minWidth:0}}><div style={{fontWeight:700}}>{c.broker_name} <span style={{fontWeight:500,color:'#6B7280'}}>{'\u00B7'} {c.description}</span></div><div style={{fontSize:12,color:'#6B7280'}}>{acctStamp(c.created_at)} by {c.created_by}{c.deal_number?'  \u00B7  Deal #'+c.deal_number:''}{c.voided?'  \u00B7  Voided by '+c.voided_by:''}</div></div>
+        <div style={{flex:'1 1 240px',minWidth:0}}><div style={{fontWeight:700}}>{link(c.broker_id,c.broker_name)} <span style={{fontWeight:500,color:'#6B7280'}}>{'\u00B7'} {c.description}</span></div><div style={{fontSize:12,color:'#6B7280'}}>{acctStamp(c.created_at)} by {c.created_by}{c.deal_number?'  \u00B7  Deal #'+c.deal_number:''}{c.voided?'  \u00B7  Voided by '+c.voided_by:''}</div></div>
         <span style={{fontSize:11,fontWeight:700,padding:'2px 10px',borderRadius:10,background:c.status==='open'?'#FEE2E2':c.status==='partial'?'#FEF3C7':c.status==='applied'?'#D1FAE5':'#E5E7EB',color:c.status==='open'?'#991B1B':c.status==='partial'?'#92400E':c.status==='applied'?'#065F46':'#4B5563'}}>{c.status==='open'?'To deduct':c.status==='partial'?'Partly deducted':c.status==='applied'?'Deducted':'Voided'}</span>
         <div style={{textAlign:'right',minWidth:110}}><div style={{fontWeight:800}}>{acctMoney(c.amount)}</div>{c.status==='partial'&&<div style={{fontSize:11,color:'#92400E'}}>{acctMoney(c.remaining)} left</div>}</div>
         {c.can_void&&<Btn size='sm' variant='outline' style={{color:'#B91C1C'}} onClick={()=>setConfirm({title:'Void this chargeback?',text:'The '+acctMoney(c.amount)+' chargeback ('+c.description+') for '+c.broker_name+' will no longer be deducted.',confirmText:'Void chargeback',danger:true,run:async()=>{await apiFetch('admins?action=acct_chargeback_void',{method:'POST',body:{id:c.id}});say('Chargeback voided.');refresh();}})}>Void</Btn>}
       </div>);})()}</div>
     </div>}
 
-    {sub==='history'&&<div style={{...acctBox,overflow:'hidden'}}>{hist===null?<div style={{padding:20,color:'#6B7280'}}>Loading...</div>:hist.length===0?<div style={{padding:20,color:'#6B7280'}}>No payments have been recorded here yet.</div>:hist.map((p,i)=><div key={p.id} style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:'8px 14px',padding:'12px 18px',borderTop:i?'1px solid #F3F4F6':'none',opacity:p.voided?0.55:1}}>
-      <div style={{flex:'1 1 260px',minWidth:0}}><div style={{fontWeight:700}}>{p.broker_name} <span style={{marginLeft:6,fontSize:11,fontWeight:700,padding:'2px 10px',borderRadius:10,background:p.method==='check'?'#DBEAFE':'#EDE9FE',color:p.method==='check'?'#1E40AF':'#5B21B6'}}>{p.method==='check'?'Check cut':'Zelle sent'}</span>{p.voided&&<span style={{marginLeft:6,fontSize:11,fontWeight:700,padding:'2px 10px',borderRadius:10,background:'#E5E7EB',color:'#4B5563'}}>UNDONE</span>}</div>
+    {!profile&&sub==='history'&&<div style={{...acctBox,overflow:'hidden'}}>{hist===null?<div style={{padding:20,color:'#6B7280'}}>Loading...</div>:hist.length===0?<div style={{padding:20,color:'#6B7280'}}>No payments have been recorded here yet.</div>:hist.map((p,i)=><div key={p.id} style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:'8px 14px',padding:'12px 18px',borderTop:i?'1px solid #F3F4F6':'none',opacity:p.voided?0.55:1}}>
+      <div style={{flex:'1 1 260px',minWidth:0}}><div style={{fontWeight:700}}>{link(p.broker_id,p.broker_name)} <span style={{marginLeft:6,fontSize:11,fontWeight:700,padding:'2px 10px',borderRadius:10,background:p.method==='check'?'#DBEAFE':'#EDE9FE',color:p.method==='check'?'#1E40AF':'#5B21B6'}}>{p.method==='check'?'Check cut':'Zelle sent'}</span>{p.voided&&<span style={{marginLeft:6,fontSize:11,fontWeight:700,padding:'2px 10px',borderRadius:10,background:'#E5E7EB',color:'#4B5563'}}>UNDONE</span>}</div>
         <div style={{fontSize:12,color:'#6B7280'}}>{acctStamp(p.at)} by {p.by}{p.reference?'  \u00B7  '+p.reference:''}</div>
         <div style={{fontSize:12,color:'#6B7280'}}>Deals: {p.deals.map(d=>'#'+d.deal_number).join(', ')}{p.chargebacks_applied.length>0?'  \u00B7  Chargebacks: '+p.chargebacks_applied.map(a=>a.description+' (-'+acctMoney(a.amount)+')').join(', '):''}{p.voided?'  \u00B7  Undone by '+p.voided_by:''}</div></div>
       <div style={{textAlign:'right',minWidth:120}}><div style={{fontWeight:800,fontSize:15}}>{acctMoney(p.net)}</div>{p.chargeback_total>0&&<div style={{fontSize:11,color:'#6B7280'}}>{acctMoney(p.gross)} less {acctMoney(p.chargeback_total)}</div>}</div>
       {p.can_undo&&<Btn size='sm' variant='outline' style={{color:'#B91C1C'}} onClick={()=>setConfirm({title:'Undo this payment?',text:'The deals ('+p.deals.map(d=>'#'+d.deal_number).join(', ')+') go back to outstanding, and any chargebacks that were deducted become open again.',confirmText:'Undo payment',danger:true,run:async()=>{await apiFetch('admins?action=acct_payment_undo',{method:'POST',body:{id:p.id}});say('Payment undone. The deals are outstanding again.');refresh();}})}>Undo</Btn>}
     </div>)}</div>}
 
-    {sub==='users'&&isAdmin&&<AcctUsers/>}
+    {!profile&&sub==='users'&&isAdmin&&<AcctUsers/>}
 
     {payFor&&<AcctPayModal g={payFor.g} deals={payFor.deals} method={payFor.method} onClose={()=>setPayFor(null)} onDone={paid}/>}
     {cbOpen&&<AcctChargebackModal brokers={sum.brokers} presets={sum.presets} brokerId={cbOpen.broker_id} onClose={()=>setCbOpen(null)} onSaved={r=>{setCbOpen(null);say('\u2713 Chargeback added for '+r.broker_name+': '+acctMoney(r.amount)+' ('+r.description+').');refresh();}}/>}
