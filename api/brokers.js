@@ -1,6 +1,7 @@
 import supabase from './_db.js'
 import { cors, ok, err, requireAdmin, requireAny, checkPassword, hashPassword } from './_helpers.js'
 import { handleTeam, updateOwnTeamProfile } from './_team.js'
+import { readSignups, writeSignups } from './_signup.js'
 
 export default async function handler(req, res) {
   cors(res)
@@ -10,6 +11,24 @@ export default async function handler(req, res) {
 
   // Team management (owner and company admins)
   if (req.query.action && String(req.query.action).startsWith('team')) return handleTeam(req, res, String(req.query.action))
+
+  // Signup requests from the website (full admins only)
+  if (req.query.action === 'signup_list' || req.query.action === 'signup_dismiss') {
+    const session = await requireAdmin(req, res)
+    if (!session) return
+    const { data: me } = await supabase.from('admins').select('role,name').eq('id', session.user_id).single()
+    if (me && me.role === 'fleet_manager') return err(res, 'Only admins can manage signup requests', 403)
+    const store = await readSignups()
+    if (req.method === 'GET' && req.query.action === 'signup_list') return ok(res, store.requests.filter(r => r.status === 'pending').map(({ ip, ...r }) => r))
+    if (req.method === 'POST' && req.query.action === 'signup_dismiss') {
+      const r = store.requests.find(x => x.id === body.id && x.status === 'pending')
+      if (!r) return err(res, 'That request was already handled', 409)
+      r.status = 'dismissed'; r.handled_at = new Date().toISOString(); r.handled_by = (me && me.name) || null
+      await writeSignups(store)
+      return ok(res, { ok: true })
+    }
+    return err(res, 'Method not allowed', 405)
+  }
 
   if (req.method === 'GET') {
     const session = await requireAny(req, res)
@@ -46,6 +65,9 @@ export default async function handler(req, res) {
     const hash = password ? hashPassword(password) : 'plain:Brooklyn2024!'
     const { error } = await supabase.from('brokers').insert({ broker_code, username: uname, password: hash, company_name, contact_name: contact_name||'', email: email||'', phone: phone||'', notes: notes||'' })
     if (error) return err(res, error.message, 500)
+    if (body.signup_id) {   // this broker came from a website signup request: it is no longer waiting
+      try { const store = await readSignups(); const r = store.requests.find(x => x.id === body.signup_id); if (r && r.status === 'pending') { r.status = 'added'; r.handled_at = new Date().toISOString(); r.broker_code = broker_code; await writeSignups(store) } } catch (e) { /* the broker was added either way */ }
+    }
     return ok(res, { ok: true, broker_code, username: uname, company_name, default_pass: password || 'Brooklyn2024!' }, 201)
   }
 

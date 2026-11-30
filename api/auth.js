@@ -1,6 +1,7 @@
 import supabase from './_db.js'
 import { cors, ok, err, generateToken, checkPassword, hashPassword, sendEmail } from './_helpers.js'
 import { escLike } from './_team.js'
+import { readSignups, writeSignups, newSignupId, ipHash, trimRequests, notifyAdminsOfSignup } from './_signup.js'
 
 const SESSION_HOURS = 12
 
@@ -35,6 +36,46 @@ export default async function handler(req, res) {
 
   const action = req.query.action
   const body = req.body || {}
+
+  // Public: a broker asks to be signed up. The team is told and can add them with one click.
+  if (req.method === 'POST' && action === 'signup') {
+    const thanks = { ok: true, message: 'Thanks! A Brooklyn CDJR team member will reach out to you shortly.' }
+    const clean = (v, n) => String(v == null ? '' : v).replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n)
+    // quiet bot checks: a hidden box that got filled in, or a form sent faster than a person (even with autofill) could
+    if (clean(body.website, 50) || Number(body.took_ms) < 1000) return ok(res, thanks)
+    const company = clean(body.company, 80), first = clean(body.first_name, 40), last = clean(body.last_name, 40), email = clean(body.email, 120).toLowerCase()
+    const phone = clean(body.phone, 30), cell = clean(body.cell, 30)
+    const digits = x => x.replace(/\D/g, '').length
+    if (company.length < 2) return err(res, 'Please enter your company name')
+    if (!first) return err(res, 'Please enter your first name')
+    if (!last) return err(res, 'Please enter your last name')
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return err(res, 'Please enter a valid email address')
+    for (const [label, v] of [['broker phone', phone], ['cell phone', cell]]) if (v && (digits(v) < 10 || digits(v) > 15)) return err(res, 'Please check the ' + label + ' number')
+    if (!phone && !cell) return err(res, 'Please enter at least one phone number')
+    try {
+      const store = await readSignups()
+      const hourAgo = Date.now() - 3600e3, ip = ipHash(req)
+      const recent = store.requests.filter(r => new Date(r.created_at).getTime() > hourAgo)
+      if (recent.filter(r => r.ip === ip).length >= 3 || recent.length >= 30) return err(res, 'Too many requests right now. Please try again a little later, or call us.', 429)
+      // already waiting, or already one of ours: say thanks but do not make noise for the team
+      let known = store.requests.some(r => r.status === 'pending' && r.email === email)
+      if (!known) {
+        const { data: b } = await supabase.from('brokers').select('id').ilike('email', escLike(email)).limit(1)
+        const { data: u } = await supabase.from('broker_users').select('id').ilike('email', escLike(email)).limit(1)
+        known = !!((b && b.length) || (u && u.length))
+      }
+      if (known) return ok(res, thanks)
+      let id = newSignupId(); while (store.requests.some(r => r.id === id)) id = newSignupId()
+      const rec = { id, company, first_name: first, last_name: last, email, phone, cell, status: 'pending', created_at: new Date().toISOString(), ip }
+      store.requests = trimRequests([rec, ...store.requests])
+      await writeSignups(store)
+      await notifyAdminsOfSignup(rec)
+      return ok(res, thanks)
+    } catch (e) {
+      console.error('signup error:', e.message)
+      return err(res, 'Sorry, something went wrong. Please try again, or call us.', 500)
+    }
+  }
 
   // Admin login
   if (req.method === 'POST' && action === 'admin_login') {

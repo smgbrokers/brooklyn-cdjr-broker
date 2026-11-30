@@ -11,11 +11,13 @@ export async function notifyStaff({ type, dealNumber, title, body, onlyAdminId =
       const { data } = await supabase.from('admins').select('id')
       ids = (data || []).map(a => a.id).filter(id => String(id) !== String(excludeAdminId))
     }
-    if (!ids.length) return
+    if (!ids.length) return true
     const rows = ids.map(id => ({ admin_id: id, type, deal_number: dealNumber || null, title, body: body || null, is_read: false }))
     const { error } = await supabase.from('staff_notifications').insert(rows)
-    if (error) console.error('notify error:', error.message)
+    if (error) { console.error('notify error:', error.message); return false }
+    return true
   } catch (e) {
     console.error('notify error:', e.message)
+    return false
   }
 }
