@@ -2293,14 +2293,14 @@ function AcctGroupCard({g,sel,toggle,toggleAll,onPay,onChargeback,onOpen}){
   </div>;
 }
 
-function AcctBrokerProfile({id,who,onBack,onChanged}){
+function AcctBrokerProfile({id,who,onBack,onChanged,backText}){
   const isAdmin=who==='admin';
   const[d,setD]=useState(null),[err,setErr]=useState(''),[month,setMonth]=useState(''),[sel,setSel]=useState({}),[payFor,setPayFor]=useState(null),[cbOpen,setCbOpen]=useState(false),[confirm,setConfirm]=useState(null),[toast,setToast]=useState('');
   const flash=useRef(null);
   function say(t){setToast(t);clearTimeout(flash.current);flash.current=setTimeout(()=>setToast(''),6000);}
   const load=useCallback(async()=>{try{setD(await apiFetch('admins?action=acct_broker&broker_id='+id+(month?'&month='+month:'')));setErr('');}catch(e){setErr(e.message);}},[id,month]);
   useEffect(()=>{load();},[load]);
-  const back=<button type='button' onClick={onBack} style={{background:'none',border:'none',cursor:'pointer',color:'#1D4ED8',fontWeight:700,fontSize:14,padding:'0 0 12px',fontFamily:'inherit'}}>{'\u2190 Back to the dashboard'}</button>;
+  const back=<button type='button' onClick={onBack} style={{background:'none',border:'none',cursor:'pointer',color:'#1D4ED8',fontWeight:700,fontSize:14,padding:'0 0 12px',fontFamily:'inherit'}}>{backText||'\u2190 Back to the dashboard'}</button>;
   if(!d)return <div>{back}<div style={{...acctBox,padding:24,color:err?'#B91C1C':'#6B7280'}}>{err||'Loading this account...'}</div></div>;
   const g=d.group,L=d.lifetime,mo=d.month,mname=acctMonthName(mo.key);
   const monthKeys=d.months.map(m=>m.month);if(monthKeys.indexOf(mo.key)<0)monthKeys.unshift(mo.key);
@@ -2408,10 +2408,42 @@ function AcctBrokerProfile({id,who,onBack,onChanged}){
   </div>;
 }
 
+// Every broker, with search and sorting, so any account can be opened (not only brokers with a balance)
+function AcctBrokersTab({tick,onOpen}){
+  const[items,setItems]=useState(null),[err,setErr]=useState(''),[q,setQ]=useState(''),[sort,setSort]=useState('name'),[bal,setBal]=useState(false);
+  useEffect(()=>{let live=true;apiFetch('admins?action=acct_brokers').then(r=>{if(live){setItems(r.items);setErr('');}}).catch(e=>{if(live)setErr(e.message);});return()=>{live=false;};},[tick]);
+  if(items===null)return <div style={{...acctBox,padding:24,color:err?'#B91C1C':'#6B7280'}}>{err||'Loading brokers...'}</div>;
+  const ql=q.trim().toLowerCase(),hasBal=b=>b.owed>0||b.chargebacks>0,nm=(a,b)=>String(a.name).localeCompare(String(b.name));
+  const cmp={name:nm,owed:(a,b)=>b.owed-a.owed||nm(a,b),past:(a,b)=>b.past_due-a.past_due||b.oldest_days-a.oldest_days||nm(a,b),paid:(a,b)=>String(b.last_paid||'').localeCompare(String(a.last_paid||''))||nm(a,b)};
+  const rows=items.filter(b=>(!bal||hasBal(b))&&(!ql||[b.name,b.code,b.contact,b.email,b.phone].join(' ').toLowerCase().indexOf(ql)>=0)).sort(cmp[sort]);
+  const st=(l,v,c)=><div style={{minWidth:84}}><div style={{fontSize:10,fontWeight:700,color:'#9CA3AF',textTransform:'uppercase'}}>{l}</div><div style={{fontWeight:800,fontSize:14,color:c||'#111827'}}>{v}</div></div>;
+  const pill=(t,bg,fg)=><span style={{fontSize:11,fontWeight:700,padding:'2px 10px',borderRadius:10,background:bg,color:fg,whiteSpace:'nowrap'}}>{t}</span>;
+  return <div>
+    <div style={{display:'flex',gap:10,flexWrap:'wrap',marginBottom:12}}>
+      <input value={q} onChange={e=>setQ(e.target.value)} aria-label='Search brokers' placeholder='Search by broker name, code, contact, email or phone' style={{...acctInput,flex:'1 1 280px',width:'auto'}}/>
+      <select value={sort} onChange={e=>setSort(e.target.value)} aria-label='Sort brokers' style={{...acctInput,width:'auto'}}><option value='name'>Sort: Name A to Z</option><option value='owed'>Sort: Most owed</option><option value='past'>Sort: Most past due</option><option value='paid'>Sort: Recently paid</option></select>
+    </div>
+    <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',flexWrap:'wrap',gap:8,marginBottom:12}}>
+      <label style={{display:'flex',alignItems:'center',gap:8,fontSize:13,color:'#374151',cursor:'pointer'}}><input type='checkbox' checked={bal} onChange={e=>setBal(e.target.checked)} style={{width:18,height:18}}/>{'Only brokers with a balance ('+items.filter(hasBal).length+')'}</label>
+      <div style={{fontSize:12,color:'#6B7280'}}>{'Showing '+rows.length+' of '+items.length+' brokers'}</div>
+    </div>
+    {rows.length===0?<div style={{...acctBox,padding:28,textAlign:'center',color:'#6B7280'}}>{ql||bal?'No brokers match.':'No brokers yet.'}</div>:rows.map(b=><div key={b.id} onClick={()=>onOpen(b.id)} style={{...acctBox,padding:'12px 16px',marginBottom:10,cursor:'pointer',display:'flex',flexWrap:'wrap',gap:'10px 18px',alignItems:'center',justifyContent:'space-between'}}>
+      <div style={{flex:'1 1 230px',minWidth:0}}>
+        <button type='button' aria-label={'Open account for '+b.name} onClick={e=>{e.stopPropagation();onOpen(b.id);}} style={acctNameLink}>{b.name}</button>{b.code&&<span style={{marginLeft:8,fontSize:11,fontWeight:700,color:'#6B7280',background:'#F3F4F6',borderRadius:8,padding:'1px 8px'}}>{b.code}</span>}
+        <div style={{fontSize:12,color:'#6B7280'}}>{[b.contact,b.email,b.phone].filter(Boolean).join('  \u00B7  ')||'No contact details'}</div>
+        <div style={{marginTop:4,display:'flex',gap:6,flexWrap:'wrap'}}>{b.past_due>0&&pill('Past due '+acctMoney(b.past_due),'#FEE2E2','#991B1B')}{!hasBal(b)&&pill('No balance','#F3F4F6','#4B5563')}</div>
+      </div>
+      <div style={{display:'flex',gap:'8px 20px',flexWrap:'wrap',alignItems:'center'}}>
+        {st('Owed',acctMoney(b.owed),b.owed>0?'#92400E':'')}{st('Chargebacks',b.chargebacks>0?'-'+acctMoney(b.chargebacks):acctMoney(0),b.chargebacks>0?'#B91C1C':'')}{st('Net',acctMoney(b.net),b.net<0?'#B91C1C':b.net>0?'#047857':'')}{st('Paid this month',acctMoney(b.paid_month))}{st('Last paid',b.last_paid?acctDay(b.last_paid):'Never')}
+      </div>
+    </div>)}
+  </div>;
+}
+
 function AccountingPanel({who}){
   const isAdmin=who==='admin';
   const[sub,setSub]=useState('outstanding'),[sum,setSum]=useState(null),[err,setErr]=useState(''),[sel,setSel]=useState({}),[q,setQ]=useState(''),[payFor,setPayFor]=useState(null),[cbOpen,setCbOpen]=useState(null),[toast,setToast]=useState(''),[cbs,setCbs]=useState(null),[hist,setHist]=useState(null),[onlyOpen,setOnlyOpen]=useState(true),[confirm,setConfirm]=useState(null);
-  const[rk,setRk]=useState('all'),[cf,setCf]=useState(''),[ct,setCt]=useState(''),[age,setAge]=useState(''),[profile,setProfile]=useState(null);
+  const[rk,setRk]=useState('all'),[cf,setCf]=useState(''),[ct,setCt]=useState(''),[age,setAge]=useState(''),[profile,setProfile]=useState(null),[tick,setTick]=useState(0);
   const flash=useRef(null);
   function say(t){setToast(t);clearTimeout(flash.current);flash.current=setTimeout(()=>setToast(''),6000);}
   const rng=acctRange(rk,cf,ct);
@@ -2422,7 +2454,7 @@ function AccountingPanel({who}){
   const loadHist=useCallback(async()=>{try{const r=await apiFetch('admins?action=acct_payments');setHist(r.items);}catch(e){setErr(e.message);}},[]);
   useEffect(()=>{loadSum();const t=setInterval(loadSum,60000);return()=>clearInterval(t);},[loadSum]);
   useEffect(()=>{if(sub==='chargebacks')loadCbs();if(sub==='history')loadHist();},[sub,loadCbs,loadHist]);
-  function refresh(){loadSum();if(cbs)loadCbs();if(hist)loadHist();}
+  function refresh(){loadSum();if(cbs)loadCbs();if(hist)loadHist();setTick(t=>t+1);}
   function go(k){setProfile(null);setSub(k);}
   if(!sum)return <div style={{...acctBox,padding:24,color:err?'#B91C1C':'#6B7280'}}>{err||'Loading accounting...'}{err&&<div style={{marginTop:10}}><Btn variant='outline' onClick={loadSum}>Try again</Btn></div>}</div>;
   const t=sum.totals,hasRange=!!(sum.range.from||sum.range.to);
@@ -2436,11 +2468,11 @@ function AccountingPanel({who}){
   const link=(id,name)=><button type='button' aria-label={'Open account for '+name} onClick={()=>setProfile(id)} style={{...acctNameLink,fontSize:14}}>{name}</button>;
   return <div>
     <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',gap:12,marginBottom:16}}><div><h2 style={{margin:0,fontSize:22,fontWeight:800}}>Accounting</h2><div style={{fontSize:13,color:'#6B7280'}}>Checks owed to brokers, payments sent, and chargebacks.</div></div><Btn variant='outline' size='sm' onClick={()=>{refresh();}}>Refresh</Btn></div>
-    <div role='tablist' style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:18}}>{[['outstanding','Outstanding checks'],['chargebacks','Chargebacks'],['history','Payment history']].concat(isAdmin?[['users','Accounting users']]:[]).map(([k,l])=><button key={k} type='button' role='tab' aria-selected={sub===k&&!profile} onClick={()=>go(k)} style={acctPill(sub===k&&!profile)}>{l}</button>)}</div>
+    <div role='tablist' style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:18}}>{[['outstanding','Outstanding checks'],['chargebacks','Chargebacks'],['history','Payment history'],['brokers','Broker Accounts']].concat(isAdmin?[['users','Accounting users']]:[]).map(([k,l])=><button key={k} type='button' role='tab' aria-selected={sub===k&&!profile} onClick={()=>go(k)} style={acctPill(sub===k&&!profile)}>{l}</button>)}</div>
     {toast&&<div style={{background:'#ECFDF5',border:'1px solid #A7F3D0',color:'#065F46',borderRadius:10,padding:'10px 14px',fontSize:14,fontWeight:600,marginBottom:14}}>{toast}</div>}
     {err&&<div style={{color:'#B91C1C',fontSize:14,marginBottom:12}}>{err}</div>}
 
-    {profile&&<AcctBrokerProfile id={profile} who={who} onBack={()=>setProfile(null)} onChanged={refresh}/>}
+    {profile&&<AcctBrokerProfile id={profile} who={who} backText={sub==='brokers'?'\u2190 Back to Broker Accounts':sub==='outstanding'?'\u2190 Back to the dashboard':'\u2190 Back'} onBack={()=>setProfile(null)} onChanged={refresh}/>}
 
     {!profile&&sub==='outstanding'&&<div>
       <div style={{...acctBox,padding:'12px 14px',marginBottom:16}}>
@@ -2457,7 +2489,7 @@ function AccountingPanel({who}){
         {hasRange?<Card label='Paid in this range' value={acctMoney(t.paid_range)} accent='#10B981' sub={t.paid_range_count+' check'+(t.paid_range_count===1?'':'s')+' paid in these dates'}/>:<Card label='Paid this month' value={acctMoney(t.paid_month)} accent='#10B981' sub={t.paid_month_count+' check'+(t.paid_month_count===1?'':'s')}/>}
       </div>
       <AcctAging aging={sum.aging} active={age} onPick={setAge} title={hasRange?'What is owed in this range, by age':'What is owed, by age'}/>
-      <div style={{display:'flex',gap:10,flexWrap:'wrap',marginBottom:16}}><input value={q} onChange={e=>setQ(e.target.value)} placeholder='Search broker, deal #, customer or vehicle' aria-label='Search' style={{...acctInput,flex:'1 1 260px',width:'auto'}}/><Btn variant='outline' onClick={exportList}>Download list (CSV)</Btn><Btn onClick={()=>setCbOpen({})}>+ Add chargeback</Btn></div>
+      <div style={{display:'flex',gap:10,flexWrap:'wrap',marginBottom:16}}><input value={q} onChange={e=>setQ(e.target.value)} placeholder='Search broker, deal #, customer or vehicle' aria-label='Search' style={{...acctInput,flex:'1 1 260px',width:'auto'}}/><Btn variant='outline' onClick={exportList}>Download list (CSV)</Btn><Btn variant='outline' onClick={()=>go('brokers')}>Find any broker</Btn><Btn onClick={()=>setCbOpen({})}>+ Add chargeback</Btn></div>
       {groups.length===0&&<div style={{...acctBox,padding:28,textAlign:'center',color:'#6B7280'}}>{ql?'Nothing matches that search.':hasRange||age?'No checks match these filters.':'No checks are waiting. Nice and clear.'}</div>}
       {groups.map(g=><AcctGroupCard key={g.broker_id} g={g} sel={sel} toggle={toggle} toggleAll={toggleAll} onPay={(x,deals,method)=>setPayFor({g:x,deals,method})} onChargeback={id=>setCbOpen({broker_id:id})} onOpen={setProfile}/>)}
     </div>}
@@ -2479,6 +2511,8 @@ function AccountingPanel({who}){
       <div style={{textAlign:'right',minWidth:120}}><div style={{fontWeight:800,fontSize:15}}>{acctMoney(p.net)}</div>{p.chargeback_total>0&&<div style={{fontSize:11,color:'#6B7280'}}>{acctMoney(p.gross)} less {acctMoney(p.chargeback_total)}</div>}</div>
       {p.can_undo&&<Btn size='sm' variant='outline' style={{color:'#B91C1C'}} onClick={()=>setConfirm({title:'Undo this payment?',text:'The deals ('+p.deals.map(d=>'#'+d.deal_number).join(', ')+') go back to outstanding, and any chargebacks that were deducted become open again.',confirmText:'Undo payment',danger:true,run:async()=>{await apiFetch('admins?action=acct_payment_undo',{method:'POST',body:{id:p.id}});say('Payment undone. The deals are outstanding again.');refresh();}})}>Undo</Btn>}
     </div>)}</div>}
+
+    {sub==='brokers'&&<div style={{display:profile?'none':'block'}}><AcctBrokersTab tick={tick} onOpen={setProfile}/></div>}
 
     {!profile&&sub==='users'&&isAdmin&&<AcctUsers/>}
 

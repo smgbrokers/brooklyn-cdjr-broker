@@ -473,6 +473,35 @@ export async function dealChargebacks(dealNumber) {
   return { total: D(all), open_total: D(open), items }
 }
 
+// ---------------------------------------------------------------- every broker, with their numbers (so any account can be opened)
+async function brokerList(who) {
+  const { deals, bmap, CB, PM, used } = await gather()
+  const monthKey = new Date().toISOString().slice(0, 7)
+  const agg = {}
+  const g = id => (agg[id] = agg[id] || { owed_c: 0, owed_n: 0, past_c: 0, oldest: 0, paid_c: 0, month_c: 0, deals: 0, cb_c: 0, last: '' })
+  for (const r of deals) {
+    if (r.check_amount === null || r.check_amount === undefined || r.check_amount === '') continue
+    const a = g(r.broker_id), amt = C(r.check_amount)
+    a.deals++
+    if (r.check_paid_at) {
+      a.paid_c += amt
+      if (String(r.check_paid_at).slice(0, 7) === monthKey) a.month_c += amt
+      if (String(r.check_paid_at) > a.last) a.last = String(r.check_paid_at)
+    } else {
+      a.owed_c += amt; a.owed_n++
+      const d = days(r.sold_date)
+      if (d !== null) { if (d > a.oldest) a.oldest = d; if (d > 30) a.past_c += amt }
+    }
+  }
+  for (const c of CB) if (!c.voided) { const rem = C(c.amount) - (used[c.id] || 0); if (rem > 0) g(c.broker_id).cb_c += rem }
+  for (const p of PM) if (!p.voided) { const a = g(p.broker_id); if (String(p.at) > a.last) a.last = String(p.at) }
+  const items = Object.values(bmap).map(b => {
+    const a = agg[b.id] || g(b.id)
+    return { id: b.id, name: bname(bmap, b.id), code: b.broker_code || '', contact: b.contact_name || '', email: b.email || '', phone: b.phone || b.cell_phone || '', owed: D(a.owed_c), owed_count: a.owed_n, past_due: D(a.past_c), oldest_days: a.oldest, chargebacks: D(a.cb_c), net: D(a.owed_c - a.cb_c), paid_month: D(a.month_c), paid_total: D(a.paid_c), last_paid: a.last || null, deals: a.deals }
+  }).sort((x, y) => String(x.name).localeCompare(String(y.name)))
+  return { items }
+}
+
 // ---------------------------------------------------------------- the routes
 export async function handleAccounting(req, res, action) {
   const who = await whoIs(req, res)
@@ -486,6 +515,7 @@ export async function handleAccounting(req, res, action) {
     if (m === 'GET' && action === 'acct_broker') return ok(res, await brokerProfile(who, (req.query || {}).broker_id, (req.query || {}).month))
     if (m === 'GET' && action === 'acct_chargebacks') return ok(res, await listChargebacks(who))
     if (m === 'GET' && action === 'acct_broker_deals') return ok(res, await brokerDeals(who, (req.query || {}).broker_id))
+    if (m === 'GET' && action === 'acct_brokers') return ok(res, await brokerList(who))
     if (m === 'GET' && action === 'acct_payments') return ok(res, await listPayments(who))
     if (m === 'GET' && action === 'acct_users') return ok(res, await listUsers(who))
     if (m === 'POST' && action === 'acct_pay') return ok(res, await pay(who, body))
