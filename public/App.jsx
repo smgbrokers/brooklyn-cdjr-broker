@@ -2443,7 +2443,7 @@ function AcctBrokersTab({tick,onOpen}){
 function AccountingPanel({who}){
   const isAdmin=who==='admin';
   const[sub,setSub]=useState('outstanding'),[sum,setSum]=useState(null),[err,setErr]=useState(''),[sel,setSel]=useState({}),[q,setQ]=useState(''),[payFor,setPayFor]=useState(null),[cbOpen,setCbOpen]=useState(null),[toast,setToast]=useState(''),[cbs,setCbs]=useState(null),[hist,setHist]=useState(null),[onlyOpen,setOnlyOpen]=useState(true),[confirm,setConfirm]=useState(null);
-  const[rk,setRk]=useState('all'),[cf,setCf]=useState(''),[ct,setCt]=useState(''),[age,setAge]=useState(''),[profile,setProfile]=useState(null),[tick,setTick]=useState(0);
+  const[rk,setRk]=useState('all'),[cf,setCf]=useState(''),[ct,setCt]=useState(''),[age,setAge]=useState(''),[profile,setProfile]=useState(null),[tick,setTick]=useState(0),[hideUndone,setHideUndone]=useState(()=>{try{return localStorage.getItem('acct_hide_undone')==='1';}catch(e){return false;}});
   const flash=useRef(null);
   function say(t){setToast(t);clearTimeout(flash.current);flash.current=setTimeout(()=>setToast(''),6000);}
   const rng=acctRange(rk,cf,ct);
@@ -2459,6 +2459,7 @@ function AccountingPanel({who}){
   if(!sum)return <div style={{...acctBox,padding:24,color:err?'#B91C1C':'#6B7280'}}>{err||'Loading accounting...'}{err&&<div style={{marginTop:10}}><Btn variant='outline' onClick={loadSum}>Try again</Btn></div>}</div>;
   const t=sum.totals,hasRange=!!(sum.range.from||sum.range.to);
   const ql=q.trim().toLowerCase();
+  const histAll=hist||[],undoneN=histAll.filter(p=>p.voided).length,histShown=hideUndone?histAll.filter(p=>!p.voided):histAll;
   const groups=sum.groups.map(g=>{if(!ql)return g;const hit=g.broker_name.toLowerCase().indexOf(ql)>=0;return hit?g:{...g,deals:g.deals.filter(d=>[d.deal_number,d.customer_name,d.vehicle_desc,d.stock_num].join(' ').toLowerCase().indexOf(ql)>=0)};}).filter(g=>!ql||g.broker_name.toLowerCase().indexOf(ql)>=0||g.deals.length>0);
   function toggle(b,dn){setSel(s=>{const cur={...(s[b]||{})};if(cur[dn])delete cur[dn];else cur[dn]=true;return{...s,[b]:cur};});}
   function toggleAll(g){const all=g.deals.length>0&&g.deals.every(d=>sel[g.broker_id]&&sel[g.broker_id][d.deal_number]);setSel(s=>({...s,[g.broker_id]:all?{}:Object.fromEntries(g.deals.map(d=>[d.deal_number,true]))}));}
@@ -2504,7 +2505,7 @@ function AccountingPanel({who}){
       </div>);})()}</div>
     </div>}
 
-    {!profile&&sub==='history'&&<div style={{...acctBox,overflow:'hidden'}}>{hist===null?<div style={{padding:20,color:'#6B7280'}}>Loading...</div>:hist.length===0?<div style={{padding:20,color:'#6B7280'}}>No payments have been recorded here yet.</div>:hist.map((p,i)=><div key={p.id} style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:'8px 14px',padding:'12px 18px',borderTop:i?'1px solid #F3F4F6':'none',opacity:p.voided?0.55:1}}>
+    {!profile&&sub==='history'&&<div style={{...acctBox,overflow:'hidden'}}>{hist!==null&&hist.length>0&&<div style={{padding:'10px 18px',borderBottom:'1px solid #F3F4F6',display:'flex',justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',gap:8}}><div style={{fontSize:12,color:'#6B7280'}}>{'Showing '+histShown.length+' of '+hist.length+' payments'}</div><button type='button' aria-pressed={hideUndone} disabled={undoneN===0&&!hideUndone} onClick={()=>{const v=!hideUndone;setHideUndone(v);try{localStorage.setItem('acct_hide_undone',v?'1':'0');}catch(e){}}} style={{...acctPill(hideUndone),padding:'6px 14px',fontSize:12,opacity:(undoneN===0&&!hideUndone)?0.5:1}}>{hideUndone?'Show undone payments ('+undoneN+')':'Hide undone payments ('+undoneN+')'}</button></div>}{hist===null?<div style={{padding:20,color:'#6B7280'}}>Loading...</div>:hist.length===0?<div style={{padding:20,color:'#6B7280'}}>No payments have been recorded here yet.</div>:histShown.length===0?<div style={{padding:20,color:'#6B7280'}}>Every payment here has been undone. Click Show undone payments to see them.</div>:histShown.map((p,i)=><div key={p.id} style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:'8px 14px',padding:'12px 18px',borderTop:i?'1px solid #F3F4F6':'none',opacity:p.voided?0.55:1}}>
       <div style={{flex:'1 1 260px',minWidth:0}}><div style={{fontWeight:700}}>{link(p.broker_id,p.broker_name)} <span style={{marginLeft:6,fontSize:11,fontWeight:700,padding:'2px 10px',borderRadius:10,background:p.method==='check'?'#DBEAFE':'#EDE9FE',color:p.method==='check'?'#1E40AF':'#5B21B6'}}>{p.method==='check'?'Check cut':'Zelle sent'}</span>{p.voided&&<span style={{marginLeft:6,fontSize:11,fontWeight:700,padding:'2px 10px',borderRadius:10,background:'#E5E7EB',color:'#4B5563'}}>UNDONE</span>}</div>
         <div style={{fontSize:12,color:'#6B7280'}}>{acctStamp(p.at)} by {p.by}{p.reference?'  \u00B7  '+p.reference:''}</div>
         <div style={{fontSize:12,color:'#6B7280'}}>Deals: {p.deals.map(d=>'#'+d.deal_number).join(', ')}{p.chargebacks_applied.length>0?'  \u00B7  Chargebacks: '+p.chargebacks_applied.map(a=>a.description+' (-'+acctMoney(a.amount)+')').join(', '):''}{p.voided?'  \u00B7  Undone by '+p.voided_by:''}</div></div>
